@@ -254,25 +254,26 @@ public final class HandlerLearnByDoing {
         if (event.getEntity() instanceof ServerPlayer player && source != null && source != player)
             give(player, DEFENSE, amount * rates().damageTakenDefense);
         if (event.getEntity() instanceof ServerPlayer player)
-            armorBlocked(player, event.getSource());   // without First Aid: vanilla's armor step has run by now
+            armorBlocked(player, event.getSource());   // armor and enchantments have been applied by now
         if (source instanceof ServerPlayer attacker && event.getEntity() != attacker
                 && event.getSource().is(DamageTypeTags.WITCH_RESISTANT_TO))   // vanilla's list of magic damage types
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
     }
 
     /**
-     * Damage stopped by armor -> defense. PML records how much armor stopped on the hit's damage source
-     * ({@link DamageControl#getArmorReduction}) wherever armor is applied: in vanilla's armor step, and in First Aid's
-     * per-body-part armor (PML replaces First Aid's ArmorUtils.applyArmor). So this is called after armor:
-     * from {@link #onDamage} without First Aid, and from FirstAidEventsCompat's FirstAidLivingDamageEvent listener with
-     * it (First Aid cancels the hurt event, so LivingDamageEvent never fires for players then). Only hits from a mob
-     * or player count; hits that ignore armor (bypasses_armor: fall, starving, Parasites...) give nothing.
+     * Damage stopped by armor and its enchantments -> defense. PML records both on the hit's damage source
+     * ({@link DamageControl#getArmorReduction}, {@link DamageControl#getEnchantmentReduction}) wherever they're applied:
+     * in vanilla's armor and magic-absorb steps, and in First Aid's per-body-part armor and enchantment steps (PML
+     * replaces First Aid's ArmorUtils). Called from {@link #onDamage}: LivingDamageEvent fires after both steps, and
+     * with First Aid it fires once per damaged body part, right after that part's armor, so every part counts once.
+     * Only hits from a mob or player count; hits that ignore armor (bypasses_armor: fall, starving, Parasites...)
+     * give nothing.
      */
-    public static void armorBlocked(ServerPlayer player, DamageSource damage) {
-        if (!enabled()) return;
+    private static void armorBlocked(ServerPlayer player, DamageSource damage) {
         Entity source = damage.getEntity();
         if (source == null || source == player || damage.is(DamageTypeTags.BYPASSES_ARMOR)) return;
-        float stopped = ((AdvancedDamageSource) damage).getDamageControl().getArmorReduction();
+        DamageControl control = ((AdvancedDamageSource) damage).getDamageControl();
+        float stopped = control.getArmorReduction() + control.getEnchantmentReduction();
         if (stopped > 0) give(player, DEFENSE, stopped * rates().armorBlockDefense);
     }
 

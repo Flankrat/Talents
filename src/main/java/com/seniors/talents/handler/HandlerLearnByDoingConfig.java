@@ -50,7 +50,7 @@ public class HandlerLearnByDoingConfig {
     // damage
     @SerialEntry(comment = "Defense XP per point of damage (half a heart) taken from a mob or player that gets through to your health, after armor. 0 = off: defense comes from what armor and shields stop instead.")
     public double damageTakenDefense = 0.0;
-    @SerialEntry(comment = "Defense XP per point of damage from a mob or player that your armor (armor points and toughness) stops.")
+    @SerialEntry(comment = "Defense XP per point of damage from a mob or player that your armor stops (armor points, toughness and protection enchantments).")
     public double armorBlockDefense = 0.25;
     @SerialEntry(comment = "Defense XP per point of damage blocked with a shield.")
     public double shieldBlockDefense = 0.25;
