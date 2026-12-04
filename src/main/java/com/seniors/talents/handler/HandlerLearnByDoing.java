@@ -1,5 +1,7 @@
 package com.seniors.talents.handler;
 
+import com.kettle.pml.core.DamageControl;
+import com.kettle.pml.util.AdvancedDamageSource;
 import com.seniors.talents.common.capability.AptitudeCapability;
 import com.seniors.talents.network.packet.client.SyncAptitudeCapabilityCP;
 import com.seniors.talents.network.packet.common.AptitudeLevelUpSP;
@@ -17,9 +19,8 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.TagKey;
-import net.minecraft.world.damagesource.CombatRules;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -40,7 +41,6 @@ import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingExperienceDropEvent;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.ShieldBlockEvent;
 import net.minecraftforge.event.entity.player.ItemFishedEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -73,8 +73,7 @@ import java.util.UUID;
  *       ({@link com.seniors.talents.integration.WizardryLearnByDoing}) -> magic; sprinting and jumping -> agility</li>
  *   <li>crafting and workstations (anvil, smithing table, ... see {@link StationXp}) -> building</li>
  * </ul>
- * Every handler runs at LOWEST priority, so other mods' changes to the event (and cancels) come first. The armor one
- * ({@link #onArmorBlock}) runs at LOW instead, to get in before First Aid cancels the hurt event.
+ * Every handler runs at LOWEST priority, so other mods' changes to the event (and cancels) come first.
  */
 public final class HandlerLearnByDoing {
 
@@ -254,27 +253,26 @@ public final class HandlerLearnByDoing {
         Entity source = event.getSource().getEntity();
         if (event.getEntity() instanceof ServerPlayer player && source != null && source != player)
             give(player, DEFENSE, amount * rates().damageTakenDefense);
+        if (event.getEntity() instanceof ServerPlayer player)
+            armorBlocked(player, event.getSource());   // without First Aid: vanilla's armor step has run by now
         if (source instanceof ServerPlayer attacker && event.getEntity() != attacker
                 && event.getSource().is(DamageTypeTags.WITCH_RESISTANT_TO))   // vanilla's list of magic damage types
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
     }
 
     /**
-     * Damage stopped by armor -> defense. Runs at LOW, after the mods that raise or lower damage (NORMAL and above)
-     * and before First Aid, which takes over player damage at LOWEST and cancels this event. So the amount here is
-     * the hit before armor, and the vanilla armor formula gives how much of it the armor stops. Hits that ignore
-     * armor (bypasses_armor: fall, starving, Parasites...) and hits cancelled earlier give nothing.
+     * Damage stopped by armor -> defense. PML records how much armor stopped on the hit's damage source
+     * ({@link DamageControl#getArmorReduction}) wherever armor is applied: in vanilla's armor step, and in First Aid's
+     * per-body-part armor (PML replaces First Aid's ArmorUtils.applyArmor). So this is called after armor:
+     * from {@link #onDamage} without First Aid, and from FirstAidEventsCompat's FirstAidLivingDamageEvent listener with
+     * it (First Aid cancels the hurt event, so LivingDamageEvent never fires for players then). Only hits from a mob
+     * or player count; hits that ignore armor (bypasses_armor: fall, starving, Parasites...) give nothing.
      */
-    @SubscribeEvent(priority = EventPriority.LOW)
-    public static void onArmorBlock(LivingHurtEvent event) {
-        if (!enabled() || !(event.getEntity() instanceof ServerPlayer player)) return;
-        Entity source = event.getSource().getEntity();
-        if (source == null || source == player || event.getSource().is(DamageTypeTags.BYPASSES_ARMOR)) return;
-        float before = event.getAmount();
-        // Same armor step vanilla's LivingEntity.getDamageAfterArmorAbsorb uses
-        float after = CombatRules.getDamageAfterAbsorb(before, player.getArmorValue(),
-                (float) player.getAttributeValue(Attributes.ARMOR_TOUGHNESS));
-        float stopped = Math.min(before - after, player.getHealth());   // like damage taken, no credit past what would kill
+    public static void armorBlocked(ServerPlayer player, DamageSource damage) {
+        if (!enabled()) return;
+        Entity source = damage.getEntity();
+        if (source == null || source == player || damage.is(DamageTypeTags.BYPASSES_ARMOR)) return;
+        float stopped = ((AdvancedDamageSource) damage).getDamageControl().getArmorReduction();
         if (stopped > 0) give(player, DEFENSE, stopped * rates().armorBlockDefense);
     }
 

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.seniors.talents.handler.HandlerCommonConfig;
+import com.seniors.talents.handler.HandlerLearnByDoing;
 import com.seniors.talents.network.ServerNetworking;
 import com.seniors.talents.network.packet.client.UnderShirtOverlay;
 import com.seniors.talents.registry.RegistrySkills;
@@ -24,6 +25,17 @@ import ichttt.mods.firstaid.api.event.FirstAidLivingDamageEvent;
 import ichttt.mods.firstaid.common.network.MessageUpdatePart;
 
 public class FirstAidEventsCompat {
+    /**
+     * Learn by doing: with First Aid, player damage never reaches LivingDamageEvent, so the damage armor stopped is
+     * read here instead. First Aid has applied each hit body part's armor (through PML) before it posts this event.
+     * LOWEST, so it runs after the other listeners, and only when no one cancelled (undid) the hit.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onFirstAidLivingDamageLearnByDoing(FirstAidLivingDamageEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player)
+            HandlerLearnByDoing.armorBlocked(player, event.getSource());
+    }
+
 	@SubscribeEvent(priority = EventPriority.HIGH)
     public static void onFirstAidLivingDamageHigh(FirstAidLivingDamageEvent event) {
         if(event.getEntity()== null || event.getEntity().level().isClientSide()) return;
