@@ -17,7 +17,9 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.damagesource.CombatRules;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -38,6 +40,7 @@ import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingExperienceDropEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.ShieldBlockEvent;
 import net.minecraftforge.event.entity.player.ItemFishedEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -62,14 +65,16 @@ import java.util.UUID;
  * <ul>
  *   <li>kills: the XP the mob actually drops (after Simple Difficulty blights, Champions...), split between
  *       attack, defense and agility depending on melee or ranged; Infernal Mobs elites add a bonus</li>
- *   <li>damage taken or blocked with a shield -> defense; magic damage dealt -> magic</li>
+ *   <li>damage stopped by armor or blocked with a shield -> defense (damage taken to health too, if configured);
+ *       magic damage dealt -> magic</li>
  *   <li>block XP (ores) and stone -> mining, logs -> gathering, grown crops -> farming, placing -> building</li>
  *   <li>fishing -> gathering, breeding -> farming, smelting -> farming/mining/building by what came out</li>
  *   <li>XP spent on enchanting, anvils and Golden Osmosis, brewing, and casting Wizardry spells from a wand
  *       ({@link com.seniors.talents.integration.WizardryLearnByDoing}) -> magic; sprinting and jumping -> agility</li>
  *   <li>crafting and workstations (anvil, smithing table, ... see {@link StationXp}) -> building</li>
  * </ul>
- * Every handler runs at LOWEST priority, so other mods' changes to the event (and cancels) come first.
+ * Every handler runs at LOWEST priority, so other mods' changes to the event (and cancels) come first. The armor one
+ * ({@link #onArmorBlock}) runs at LOW instead, to get in before First Aid cancels the hurt event.
  */
 public final class HandlerLearnByDoing {
 
@@ -252,6 +257,25 @@ public final class HandlerLearnByDoing {
         if (source instanceof ServerPlayer attacker && event.getEntity() != attacker
                 && event.getSource().is(DamageTypeTags.WITCH_RESISTANT_TO))   // vanilla's list of magic damage types
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
+    }
+
+    /**
+     * Damage stopped by armor -> defense. Runs at LOW, after the mods that raise or lower damage (NORMAL and above)
+     * and before First Aid, which takes over player damage at LOWEST and cancels this event. So the amount here is
+     * the hit before armor, and the vanilla armor formula gives how much of it the armor stops. Hits that ignore
+     * armor (bypasses_armor: fall, starving, Parasites...) and hits cancelled earlier give nothing.
+     */
+    @SubscribeEvent(priority = EventPriority.LOW)
+    public static void onArmorBlock(LivingHurtEvent event) {
+        if (!enabled() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        Entity source = event.getSource().getEntity();
+        if (source == null || source == player || event.getSource().is(DamageTypeTags.BYPASSES_ARMOR)) return;
+        float before = event.getAmount();
+        // Same armor step vanilla's LivingEntity.getDamageAfterArmorAbsorb uses
+        float after = CombatRules.getDamageAfterAbsorb(before, player.getArmorValue(),
+                (float) player.getAttributeValue(Attributes.ARMOR_TOUGHNESS));
+        float stopped = Math.min(before - after, player.getHealth());   // like damage taken, no credit past what would kill
+        if (stopped > 0) give(player, DEFENSE, stopped * rates().armorBlockDefense);
     }
 
     /** Damage stopped by a shield -> defense. */
