@@ -321,8 +321,10 @@ public class RegistryCommonEvents {
                 ItemStack item = event.getTo();
 
                 if (!provider.canUseItem(player, item)) {
-                    player.drop(item.copy(), false);
+                    // into the inventory; placeItemBackInInventory drops only what doesn't fit
+                    ItemStack copy = item.copy();
                     item.setCount(0);
+                    player.getInventory().placeItemBackInInventory(copy);
                 }
             }
         }
