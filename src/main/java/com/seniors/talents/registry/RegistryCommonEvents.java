@@ -52,7 +52,6 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.core.NonNullList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.entity.projectile.FishingHook;
@@ -310,42 +309,6 @@ public class RegistryCommonEvents {
         }
     }
 
-    /**
-     * Takes a locked item out of the slot it is in (armor, off hand, curio) and puts it in the inventory.
-     * placeItemBackInInventory adds what fits and drops only the rest, so part of a stack is never lost.
-     */
-    public static void moveToInventory(Player player, ItemStack stack) {
-        ItemStack moving = stack.copy();
-        stack.setCount(0);   // empties the slot it was in
-        player.getInventory().placeItemBackInInventory(moving);
-    }
-
-    /**
-     * Same for the main hand. placeItemBackInInventory can't be used here: it fills the selected hotbar slot and the
-     * off hand first, so the item would end up back in a hand and be moved again every tick. This only uses the
-     * main inventory, never the selected slot, and drops whatever doesn't fit.
-     */
-    public static void moveMainHandToInventory(Player player) {
-        ItemStack moving = player.getMainHandItem().copy();
-        player.getMainHandItem().setCount(0);
-        int selected = player.getInventory().selected;
-        NonNullList<ItemStack> items = player.getInventory().items;
-        // top up matching stacks first, then empty slots
-        for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
-            ItemStack slot = items.get(i);
-            if (i == selected || slot.isEmpty() || !ItemStack.isSameItemSameTags(slot, moving)) continue;
-            int add = Math.min(moving.getCount(), slot.getMaxStackSize() - slot.getCount());
-            slot.grow(add);
-            moving.shrink(add);
-        }
-        for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
-            if (i == selected || !items.get(i).isEmpty()) continue;
-            items.set(i, moving);
-            moving = ItemStack.EMPTY;
-        }
-        if (!moving.isEmpty()) player.drop(moving, false);   // inventory full
-    }
-
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onChangeEquipment(LivingEquipmentChangeEvent event) {
         LivingEntity livingEntity = event.getEntity();
@@ -358,7 +321,10 @@ public class RegistryCommonEvents {
                 ItemStack item = event.getTo();
 
                 if (!provider.canUseItem(player, item)) {
-                    moveToInventory(player, item);
+                    // into the inventory; placeItemBackInInventory drops only what doesn't fit
+                    ItemStack copy = item.copy();
+                    item.setCount(0);
+                    player.getInventory().placeItemBackInInventory(copy);
                 }
             }
         }
@@ -387,10 +353,12 @@ public class RegistryCommonEvents {
 						ItemStack hand = player.getMainHandItem();
 						ItemStack offHand = player.getOffhandItem();
 						if (!provider.canUseItem(player, hand)) {
-							moveMainHandToInventory(player);
+							player.drop(hand.copy(), false);
+							hand.setCount(0);
 						}
 						if (!provider.canUseItem(player, offHand)) {
-							moveToInventory(player, offHand);
+							player.drop(offHand.copy(), false);
+							offHand.setCount(0);
 						}
 					});
 				}
