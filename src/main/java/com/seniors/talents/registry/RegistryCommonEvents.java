@@ -389,29 +389,10 @@ public class RegistryCommonEvents {
 					}
 					if (player.tickCount % 10 == 0) { // those skills and passives run each half a second
 						if (RegistrySkills.GOLDEN_OSMOSIS.get().isEnabled(player)) {
-							if (player.totalExperience >= 3) {
-								ItemStack mainHand = player.getMainHandItem();
-								if (isGolden(mainHand)) {
-									if (mainHand.getDamageValue() > 0) {
-										mainHand.setDamageValue(mainHand.getDamageValue() - 9);
-										HandlerLearnByDoing.spendXpPointsAsMagic(player, 3);   // Golden Osmosis repairs count as magic
-									}
-								}
-								ItemStack offHand = player.getOffhandItem();
-								if (isGolden(offHand)) {
-									if (offHand.getDamageValue() > 0) {
-										offHand.setDamageValue(offHand.getDamageValue() - 9);
-										HandlerLearnByDoing.spendXpPointsAsMagic(player, 3);   // Golden Osmosis repairs count as magic
-									}
-								}
-								for (ItemStack stack : player.getArmorSlots()) {
-									if (isGolden(stack)) {
-										if (stack.getDamageValue() > 0) {
-											stack.setDamageValue(stack.getDamageValue() - 9);
-											HandlerLearnByDoing.spendXpPointsAsMagic(player, 3);   // Golden Osmosis repairs count as magic
-										}
-									}
-								}
+							goldenOsmosisRepair(player, player.getMainHandItem());
+							goldenOsmosisRepair(player, player.getOffhandItem());
+							for (ItemStack stack : player.getArmorSlots()) {
+								goldenOsmosisRepair(player, stack);
 							}
 						}
 						
@@ -948,6 +929,25 @@ public class RegistryCommonEvents {
 			}
 		}
 	}
+
+    /**
+     * Golden Osmosis on one item, like the original Reskillable trait: each repair takes 1 XP point and fixes 3
+     * durability, and only happens while the item has more than 2 damage. At most 3 repairs (9 durability) per run;
+     * it runs every half second. It used to take 3 XP points for every run that found any damage, even 1 point
+     * from a single hit, so fighting with gold gear drained about 3 times as much XP as the durability was worth.
+     */
+    private static void goldenOsmosisRepair(Player player, ItemStack stack) {
+        if (!isGolden(stack)) return;
+        int damage = stack.getDamageValue();
+        int repairs = 0;
+        while (repairs < 3 && damage > 2 && player.totalExperience > repairs) {
+            damage -= 3;   // 1 XP point per 3 durability
+            repairs++;
+        }
+        if (repairs == 0) return;
+        stack.setDamageValue(damage);
+        HandlerLearnByDoing.spendXpPointsAsMagic(player, repairs);   // Golden Osmosis repairs count as magic
+    }
 
     public static void enqueueTask(Level world, Runnable task, int delay) {
         if (!(world instanceof ServerLevel)) {
