@@ -311,30 +311,39 @@ public class RegistryCommonEvents {
     }
 
     /**
-     * Takes a locked item out of the slot it is in (armor, hand, curio) and puts it in the player's main inventory,
-     * merging with matching stacks first, then into empty slots. Only what doesn't fit is dropped on the ground.
-     * skipSlot is an inventory slot it must not go back into (the selected hotbar slot for the main hand), or -1.
+     * Takes a locked item out of the slot it is in (armor, off hand, curio) and puts it in the inventory.
+     * placeItemBackInInventory adds what fits and drops only the rest, so part of a stack is never lost.
      */
-    public static void moveToInventoryOrDrop(Player player, ItemStack stack, int skipSlot) {
+    public static void moveToInventory(Player player, ItemStack stack) {
         ItemStack moving = stack.copy();
         stack.setCount(0);   // empties the slot it was in
+        player.getInventory().placeItemBackInInventory(moving);
+    }
+
+    /**
+     * Same for the main hand. placeItemBackInInventory can't be used here: it fills the selected hotbar slot and the
+     * off hand first, so the item would end up back in a hand and be moved again every tick. This only uses the
+     * main inventory, never the selected slot, and drops whatever doesn't fit.
+     */
+    public static void moveMainHandToInventory(Player player) {
+        ItemStack moving = player.getMainHandItem().copy();
+        player.getMainHandItem().setCount(0);
+        int selected = player.getInventory().selected;
         NonNullList<ItemStack> items = player.getInventory().items;
+        // top up matching stacks first, then empty slots
         for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
             ItemStack slot = items.get(i);
-            if (i == skipSlot || slot.isEmpty() || !ItemStack.isSameItemSameTags(slot, moving)) continue;
+            if (i == selected || slot.isEmpty() || !ItemStack.isSameItemSameTags(slot, moving)) continue;
             int add = Math.min(moving.getCount(), slot.getMaxStackSize() - slot.getCount());
-            if (add <= 0) continue;
             slot.grow(add);
             moving.shrink(add);
         }
         for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
-            if (i == skipSlot || !items.get(i).isEmpty()) continue;
+            if (i == selected || !items.get(i).isEmpty()) continue;
             items.set(i, moving);
             moving = ItemStack.EMPTY;
         }
-        if (!moving.isEmpty()) {
-            player.drop(moving, false);   // inventory full
-        }
+        if (!moving.isEmpty()) player.drop(moving, false);   // inventory full
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -349,7 +358,7 @@ public class RegistryCommonEvents {
                 ItemStack item = event.getTo();
 
                 if (!provider.canUseItem(player, item)) {
-                    moveToInventoryOrDrop(player, item, -1);
+                    moveToInventory(player, item);
                 }
             }
         }
@@ -378,11 +387,10 @@ public class RegistryCommonEvents {
 						ItemStack hand = player.getMainHandItem();
 						ItemStack offHand = player.getOffhandItem();
 						if (!provider.canUseItem(player, hand)) {
-							// never back into the selected hotbar slot: it would be in the hand again
-							moveToInventoryOrDrop(player, hand, player.getInventory().selected);
+							moveMainHandToInventory(player);
 						}
 						if (!provider.canUseItem(player, offHand)) {
-							moveToInventoryOrDrop(player, offHand, -1);
+							moveToInventory(player, offHand);
 						}
 					});
 				}

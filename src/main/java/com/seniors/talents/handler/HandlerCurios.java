@@ -66,7 +66,7 @@ public class HandlerCurios {
                         if (!itemStack.isEmpty() && !aptitudeCapability.canUseItem(player, itemStack)) {
                             // take it out of the slot first, then into the inventory (dropped only if it's full)
                             stackHandler.setStackInSlot(i, ItemStack.EMPTY);
-                            com.seniors.talents.registry.RegistryCommonEvents.moveToInventoryOrDrop(player, itemStack, -1);
+                            player.getInventory().placeItemBackInInventory(itemStack);
                             curiosInventory.clearSlotModifiers();
                         }
                     }
