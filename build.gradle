@@ -187,7 +187,14 @@ repositories {
         }
     }
     maven {
-        // saps.dev Maven (KubeJS and Rhino)
+        // Latvian's Maven (KubeJS and Rhino; they moved here from maven.saps.dev)
+        url = "https://maven.latvian.dev/releases"
+        content {
+            includeGroup "dev.latvian.mods"
+        }
+    }
+    maven {
+        // saps.dev Maven (old home of KubeJS and Rhino)
         url = "https://maven.saps.dev/minecraft"
         content {
             includeGroup "dev.latvian.mods"

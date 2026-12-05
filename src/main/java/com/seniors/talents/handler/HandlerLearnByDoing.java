@@ -1,5 +1,7 @@
 package com.seniors.talents.handler;
 
+import com.kettle.pml.core.DamageControl;
+import com.kettle.pml.util.AdvancedDamageSource;
 import com.seniors.talents.common.capability.AptitudeCapability;
 import com.seniors.talents.network.packet.client.SyncAptitudeCapabilityCP;
 import com.seniors.talents.network.packet.common.AptitudeLevelUpSP;
@@ -17,6 +19,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -62,7 +65,8 @@ import java.util.UUID;
  * <ul>
  *   <li>kills: the XP the mob actually drops (after Simple Difficulty blights, Champions...), split between
  *       attack, defense and agility depending on melee or ranged; Infernal Mobs elites add a bonus</li>
- *   <li>damage taken or blocked with a shield -> defense; magic damage dealt -> magic</li>
+ *   <li>damage stopped by armor or blocked with a shield -> defense (damage taken to health too, if configured);
+ *       magic damage dealt -> magic</li>
  *   <li>block XP (ores) and stone -> mining, logs -> gathering, grown crops -> farming, placing -> building</li>
  *   <li>fishing -> gathering, breeding -> farming, smelting -> farming/mining/building by what came out</li>
  *   <li>XP spent on enchanting, anvils and Golden Osmosis, brewing, and casting Wizardry spells from a wand
@@ -249,9 +253,28 @@ public final class HandlerLearnByDoing {
         Entity source = event.getSource().getEntity();
         if (event.getEntity() instanceof ServerPlayer player && source != null && source != player)
             give(player, DEFENSE, amount * rates().damageTakenDefense);
+        if (event.getEntity() instanceof ServerPlayer player)
+            armorBlocked(player, event.getSource());   // armor and enchantments have been applied by now
         if (source instanceof ServerPlayer attacker && event.getEntity() != attacker
                 && event.getSource().is(DamageTypeTags.WITCH_RESISTANT_TO))   // vanilla's list of magic damage types
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
+    }
+
+    /**
+     * Damage stopped by armor and its enchantments -> defense. PML records both on the hit's damage source
+     * ({@link DamageControl#getArmorReduction}, {@link DamageControl#getEnchantmentReduction}) wherever they're applied:
+     * in vanilla's armor and magic-absorb steps, and in First Aid's per-body-part armor and enchantment steps (PML
+     * replaces First Aid's ArmorUtils). Called from {@link #onDamage}: LivingDamageEvent fires after both steps, and
+     * with First Aid it fires once per damaged body part, right after that part's armor, so every part counts once.
+     * Only hits from a mob or player count; hits that ignore armor (bypasses_armor: fall, starving, Parasites...)
+     * give nothing.
+     */
+    private static void armorBlocked(ServerPlayer player, DamageSource damage) {
+        Entity source = damage.getEntity();
+        if (source == null || source == player || damage.is(DamageTypeTags.BYPASSES_ARMOR)) return;
+        DamageControl control = ((AdvancedDamageSource) damage).getDamageControl();
+        float stopped = control.getArmorReduction() + control.getEnchantmentReduction();
+        if (stopped > 0) give(player, DEFENSE, stopped * rates().armorBlockDefense);
     }
 
     /** Damage stopped by a shield -> defense. */
