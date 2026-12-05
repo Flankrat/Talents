@@ -52,6 +52,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.core.NonNullList;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.entity.projectile.FishingHook;
@@ -309,6 +310,33 @@ public class RegistryCommonEvents {
         }
     }
 
+    /**
+     * Takes a locked item out of the slot it is in (armor, hand, curio) and puts it in the player's main inventory,
+     * merging with matching stacks first, then into empty slots. Only what doesn't fit is dropped on the ground.
+     * skipSlot is an inventory slot it must not go back into (the selected hotbar slot for the main hand), or -1.
+     */
+    public static void moveToInventoryOrDrop(Player player, ItemStack stack, int skipSlot) {
+        ItemStack moving = stack.copy();
+        stack.setCount(0);   // empties the slot it was in
+        NonNullList<ItemStack> items = player.getInventory().items;
+        for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
+            ItemStack slot = items.get(i);
+            if (i == skipSlot || slot.isEmpty() || !ItemStack.isSameItemSameTags(slot, moving)) continue;
+            int add = Math.min(moving.getCount(), slot.getMaxStackSize() - slot.getCount());
+            if (add <= 0) continue;
+            slot.grow(add);
+            moving.shrink(add);
+        }
+        for (int i = 0; i < items.size() && !moving.isEmpty(); i++) {
+            if (i == skipSlot || !items.get(i).isEmpty()) continue;
+            items.set(i, moving);
+            moving = ItemStack.EMPTY;
+        }
+        if (!moving.isEmpty()) {
+            player.drop(moving, false);   // inventory full
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onChangeEquipment(LivingEquipmentChangeEvent event) {
         LivingEntity livingEntity = event.getEntity();
@@ -321,8 +349,7 @@ public class RegistryCommonEvents {
                 ItemStack item = event.getTo();
 
                 if (!provider.canUseItem(player, item)) {
-                    player.drop(item.copy(), false);
-                    item.setCount(0);
+                    moveToInventoryOrDrop(player, item, -1);
                 }
             }
         }
@@ -351,12 +378,11 @@ public class RegistryCommonEvents {
 						ItemStack hand = player.getMainHandItem();
 						ItemStack offHand = player.getOffhandItem();
 						if (!provider.canUseItem(player, hand)) {
-							player.drop(hand.copy(), false);
-							hand.setCount(0);
+							// never back into the selected hotbar slot: it would be in the hand again
+							moveToInventoryOrDrop(player, hand, player.getInventory().selected);
 						}
 						if (!provider.canUseItem(player, offHand)) {
-							player.drop(offHand.copy(), false);
-							offHand.setCount(0);
+							moveToInventoryOrDrop(player, offHand, -1);
 						}
 					});
 				}

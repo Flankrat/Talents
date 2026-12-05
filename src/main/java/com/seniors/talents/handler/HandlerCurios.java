@@ -64,10 +64,9 @@ public class HandlerCurios {
                         ItemStack itemStack = stackHandler.getStackInSlot(i);
 
                         if (!itemStack.isEmpty() && !aptitudeCapability.canUseItem(player, itemStack)) {
-                            // take it out of the slot first and drop that: dropping the stack and then emptying
-                            // it (setCount(0)) emptied the dropped item too, so the curio was destroyed
+                            // take it out of the slot first, then into the inventory (dropped only if it's full)
                             stackHandler.setStackInSlot(i, ItemStack.EMPTY);
-                            player.drop(itemStack, false);
+                            com.seniors.talents.registry.RegistryCommonEvents.moveToInventoryOrDrop(player, itemStack, -1);
                             curiosInventory.clearSlotModifiers();
                         }
                     }
