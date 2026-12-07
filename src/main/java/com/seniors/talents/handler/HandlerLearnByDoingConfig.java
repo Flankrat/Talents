@@ -189,6 +189,29 @@ public class HandlerLearnByDoingConfig {
     @SerialEntry(comment = "Flight: most blocks counted per tick (anything faster, like rockets, counts as this).")
     public double flightMaxPerTick = 3.0;
 
+    // ------------------------------------------------------------ farm guards, group play, feedback
+
+    @SerialEntry(comment = "Blocks a player places are remembered (saved with the chunk). Breaking one gives no mining/gathering XP (crops still count), and placing a block where a placed block was broken less than this many ticks ago gives no building XP. Stops place-and-break loops.")
+    public int placedBlockCooldownTicks = 12000;
+    @SerialEntry(comment = "Sprint, jump and flight XP is collected over this many ticks and only paid if the player ended up at least movementMinNetTravel blocks (horizontally) from where the window started. Running in circles or jumping in place pays nothing.")
+    public int movementWindowTicks = 600;
+    @SerialEntry(comment = "Blocks of net travel needed in a movement window for its XP to count.")
+    public double movementMinNetTravel = 24.0;
+
+    @SerialEntry(comment = "Attack XP per point of health a player's melee hit takes off a mob (overkill doesn't count), so everyone in a fight earns, not just the killing blow. Same guards as ranged hits.")
+    public double meleeHitAttack = 0.1;
+    @SerialEntry(comment = "Melee hits: a mob only counts up to this many times its max health in total.")
+    public double meleeHitTargetCap = 2.0;
+    @SerialEntry(comment = "Loot chests: other players within this many blocks of the one who opens it also get XP for it.")
+    public double chestShareRadius = 32.0;
+    @SerialEntry(comment = "Loot chests: share of the chest's XP the other nearby players get (the opener gets all of it).")
+    public double chestShareFraction = 0.5;
+
+    @SerialEntry(comment = "Show players an action-bar line with their aptitude XP gains (\"+9.6 Mining\"). Each player can switch it with /talents_lbd popups.")
+    public boolean gainPopupsByDefault = true;
+    @SerialEntry(comment = "Smallest total gain (per aptitude, over a second) shown in the action bar.")
+    public double gainPopupMin = 0.5;
+
     // magic: Electroblob's Wizardry and Tarnished Relics
     @SerialEntry(comment = "Electroblob's Wizardry: magic XP for discovering a spell, by tier (novice, apprentice, advanced, master). Commands don't count.")
     public List<Double> spellDiscoveryMagic = Arrays.asList(2.0, 6.0, 15.0, 40.0);

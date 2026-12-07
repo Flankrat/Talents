@@ -15,11 +15,25 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
- * /talents_lbd (op level 2), for balancing learn by doing:
+ * /talents_lbd. For every player:
  * <ul>
+ *   <li>{@code popups}: switches the action-bar popups that show aptitude XP as it's gained</li>
+ * </ul>
+ * For balancing (op level 2):
+ * <ul>
+ *   <li>{@code stats [player] [reset]}: a player's aptitude XP this session, per aptitude and per source</li>
+ *   <li>{@code stations}: menu types the stations config doesn't list, to find modded workstations</li>
  *   <li>{@code debug}: toggles a chat line for every aptitude XP gain you get (also shown in creative, where the XP
  *       itself isn't given), so you can see exactly what an action was worth</li>
  *   <li>{@code worth}: what the held item and the mob you look at are worth: lock level, crafting/smithing lock bonus,
@@ -36,9 +50,58 @@ public final class LearnByDoingCommand {
     }
 
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("talents_lbd").requires(source -> source.hasPermission(2))
-                .then(Commands.literal("debug").executes(LearnByDoingCommand::debug))
-                .then(Commands.literal("worth").executes(LearnByDoingCommand::worth)));
+        // the root is open to everyone for "popups"; everything else is for balancing and needs op level 2
+        java.util.function.Predicate<CommandSourceStack> op = source -> source.hasPermission(2);
+        dispatcher.register(Commands.literal("talents_lbd")
+                .then(Commands.literal("popups").executes(LearnByDoingCommand::popups))
+                .then(Commands.literal("debug").requires(op).executes(LearnByDoingCommand::debug))
+                .then(Commands.literal("worth").requires(op).executes(LearnByDoingCommand::worth))
+                .then(Commands.literal("stations").requires(op).executes(LearnByDoingCommand::stations))
+                .then(Commands.literal("stats").requires(op)
+                        .executes(c -> stats(c, c.getSource().getPlayerOrException(), false))
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(c -> stats(c, EntityArgument.getPlayer(c, "player"), false))
+                                .then(Commands.literal("reset")
+                                        .executes(c -> stats(c, EntityArgument.getPlayer(c, "player"), true))))));
+    }
+
+    private static int popups(CommandContext<CommandSourceStack> context) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        boolean on = LearnByDoingFeedback.togglePopups(context.getSource().getPlayerOrException());
+        context.getSource().sendSuccess(() -> Component.translatable(on ? "talents.lbd.popups.on" : "talents.lbd.popups.off"), false);
+        return 1;
+    }
+
+    /** A player's aptitude XP this session, by aptitude and source, biggest first; with reset, clears it after. */
+    private static int stats(CommandContext<CommandSourceStack> context, ServerPlayer player, boolean reset) {
+        Map<String, Double> stats = LearnByDoingFeedback.stats(player.getUUID());
+        say(context, "Learn-by-doing gains this session for " + player.getGameProfile().getName() + ":");
+        if (stats.isEmpty()) say(context, "  (none yet)");
+        // per-aptitude totals first, then each source
+        Map<String, Double> totals = new TreeMap<>();
+        stats.forEach((key, xp) -> totals.merge(key.substring(0, key.indexOf(" <- ")), xp, Double::sum));
+        totals.forEach((aptitude, xp) -> say(context, String.format("  %s: %.1f", aptitude, xp)));
+        stats.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .forEach(e -> say(context, String.format("    %.1f  %s", e.getValue(), e.getKey())));
+        if (reset) {
+            LearnByDoingFeedback.resetStats(player.getUUID());
+            say(context, "Reset.");
+        }
+        return stats.size();
+    }
+
+    /** Menu types no stations entry covers, to check modded workstations against the config. */
+    private static int stations(CommandContext<CommandSourceStack> context) {
+        HandlerLearnByDoingConfig rates = HandlerLearnByDoingConfig.HANDLER.instance();
+        List<String> missing = new ArrayList<>();
+        for (ResourceLocation id : ForgeRegistries.MENU_TYPES.getKeys())
+            if (rates.stationXp(id.toString()) == 0) missing.add(id.toString());
+        Collections.sort(missing);
+        say(context, missing.size() + " menu types aren't stations:");
+        for (String id : missing) {
+            say(context, "  " + id);
+            com.mojang.logging.LogUtils.getLogger().info("[talents_lbd stations] {}", id);   // also logged, for copying
+        }
+        return missing.size();
     }
 
     private static int debug(CommandContext<CommandSourceStack> context) throws com.mojang.brigadier.exceptions.CommandSyntaxException {

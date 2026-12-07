@@ -1,6 +1,13 @@
 {
  "key.talents.title" : "Talents",
  "key.talents.open_aptitudes" : "Open Aptitudes",
+ "talents.lbd.popups.on" : "Aptitude XP popups on",
+ "talents.lbd.popups.off" : "Aptitude XP popups off",
+ "talents.lbd.tooltip.hint" : "Hold Shift for aptitude XP",
+ "talents.lbd.tooltip.ore" : "Mining it: +%s %s",
+ "talents.lbd.tooltip.use" : "Using it: +%s %s",
+ "talents.lbd.tooltip.food" : "Cooking or crafting it: +%s %s",
+ "talents.lbd.tooltip.craft" : "Crafting it: up to +%s %s",
  "item.talents.leveling_book" : "Leveling Book",
 
  "yacl3.config.talents:config.category.common": "Common configuration",

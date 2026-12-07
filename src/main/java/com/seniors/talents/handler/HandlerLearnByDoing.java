@@ -46,6 +46,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import top.theillusivec4.curios.api.CuriosApi;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -230,6 +232,7 @@ public final class HandlerLearnByDoing {
         HandlerCommonConfig common = HandlerCommonConfig.HANDLER.instance();
         int level = capability.getAptitudeLevel(aptitude);
         if (level >= common.aptitudeMaxLevel) return;
+        LearnByDoingFeedback.gained(player, aptitudeName, vanillaXp * rates().scale);   // popups and /talents_lbd stats
 
         double xp = capability.getAptitudeXp(aptitude) + vanillaXp * rates().scale;
         boolean leveled = false;
@@ -345,36 +348,53 @@ public final class HandlerLearnByDoing {
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
         else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() instanceof Projectile)
             rangedHit(attacker, event.getEntity(), amount);
+        else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() == attacker)
+            meleeHit(attacker, event.getEntity(), amount);
     }
 
-    // persistent-data key on a mob: health worth of ranged hits already counted on it (for rangedHitTargetCap)
-    private static final String RANGED_HIT_TOTAL = "talents_ranged_hit_total";
+    // persistent-data keys on a mob: health worth of ranged / melee hits already counted on it (for the target caps)
+    private static final String RANGED_HIT_TOTAL = "talents_ranged_hit_total", MELEE_HIT_TOTAL = "talents_melee_hit_total";
 
     /**
      * A projectile the player shot hurt a mob -> agility, per point of health it took off (the caller already capped
      * it at the mob's health), times a distance bonus. Arrows, bolts, thrown weapons, gun bullets and blunderbuss
-     * pellets all count; spells are magic damage and go to magic instead. Players, pets (anyone's), armor stands and
-     * mobs with no AI give nothing, and small passive animals give nothing (they can be bred or hatched endlessly).
+     * pellets all count; spells are magic damage and go to magic instead.
      */
     private static void rangedHit(ServerPlayer player, LivingEntity target, float health) {
         HandlerLearnByDoingConfig rates = rates();
-        if (health <= 0 || target == player || target instanceof Player || !(target instanceof Mob mob) || mob.isNoAi()) return;
-        if (target instanceof OwnableEntity pet && pet.getOwnerUUID() != null) return;
-        if (!(target instanceof Enemy) && target.getType().getCategory().isFriendly()
-                && target.getMaxHealth() < rates.rangedHitPassiveMinHealth) return;
-
-        // each mob only counts up to rangedHitTargetCap x its max health in total, so one that heals can't be farmed
-        CompoundTag data = target.getPersistentData();
-        double counted = data.getDouble(RANGED_HIT_TOTAL);
-        double room = target.getMaxHealth() * rates.rangedHitTargetCap - counted;
-        double counts = Math.min(health, room);
+        double counts = hitCounts(player, target, health, RANGED_HIT_TOTAL, rates.rangedHitTargetCap);
         if (counts <= 0) return;
-        data.putDouble(RANGED_HIT_TOTAL, counted + counts);
-
         // distance bonus: 1x up to rangedBonusFrom blocks, rising to rangedBonusMax at rangedBonusTo
         double span = Math.max(1e-3, rates.rangedBonusTo - rates.rangedBonusFrom);
         double t = Math.max(0, Math.min(1, (player.distanceTo(target) - rates.rangedBonusFrom) / span));
         give(player, AGILITY, counts * rates.rangedHitAgility * (1 + t * (rates.rangedBonusMax - 1)));
+    }
+
+    /**
+     * The player hit a mob in melee -> attack, per point of health taken off. Kill XP only reaches the killing blow, so
+     * without this the rest of a group fighting a boss earned nothing for their damage.
+     */
+    private static void meleeHit(ServerPlayer player, LivingEntity target, float health) {
+        double counts = hitCounts(player, target, health, MELEE_HIT_TOTAL, rates().meleeHitTargetCap);
+        if (counts > 0) give(player, ATTACK, counts * rates().meleeHitAttack);
+    }
+
+    /**
+     * How much of a hit's health counts, after the guards both hit sources share: players, pets (anyone's), armor
+     * stands, mobs with no AI and small passive animals (they can be bred or hatched endlessly) give nothing, and each
+     * mob counts up to {@code cap} x its max health in total under {@code key}, so one that heals can't be farmed.
+     */
+    private static double hitCounts(ServerPlayer player, LivingEntity target, float health, String key, double cap) {
+        if (health <= 0 || target == player || target instanceof Player || !(target instanceof Mob mob) || mob.isNoAi()) return 0;
+        if (target instanceof OwnableEntity pet && pet.getOwnerUUID() != null) return 0;
+        if (!(target instanceof Enemy) && target.getType().getCategory().isFriendly()
+                && target.getMaxHealth() < rates().rangedHitPassiveMinHealth) return 0;
+        CompoundTag data = target.getPersistentData();
+        double counted = data.getDouble(key);
+        double counts = Math.min(health, target.getMaxHealth() * cap - counted);
+        if (counts <= 0) return 0;
+        data.putDouble(key, counted + counts);
+        return counts;
     }
 
     /**
@@ -413,6 +433,9 @@ public final class HandlerLearnByDoing {
         HandlerLearnByDoingConfig rates = rates();
         BlockState state = event.getState();
         boolean grownCrop = isGrownCrop(state);
+        // a block a player placed pays nothing when broken (else place + break is endless XP); crops still count
+        if (event.getLevel() instanceof Level level && LearnByDoingPlaced.broken(level, event.getPos())
+                && !grownCrop && !state.is(BlockTags.CROPS)) return;
         give(player, grownCrop ? FARMING : MINING, event.getExpToDrop() * rates.blockXp);
         if (state.is(FORGE_STONE) || state.is(FORGE_ORES) || state.is(FORGE_NETHERRACK)
                 || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER))
@@ -451,10 +474,15 @@ public final class HandlerLearnByDoing {
         return false;
     }
 
-    /** Placing a block -> building. */
+    /**
+     * Placing a block -> building. The block is remembered as player-placed; putting one back where a placed block was
+     * just broken pays nothing (see {@link LearnByDoingPlaced}).
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
-        if (enabled() && event.getEntity() instanceof ServerPlayer player)
+        if (!enabled() || event.isCanceled() || !(event.getEntity() instanceof ServerPlayer player)
+                || !(event.getLevel() instanceof Level level)) return;
+        if (LearnByDoingPlaced.placed(level, event.getPos()))
             give(player, BUILDING, rates().placeBuilding);
     }
 
@@ -649,6 +677,7 @@ public final class HandlerLearnByDoing {
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         if (!USES.isEmpty()) checkUses(player);   // items used up by this tick's right-clicks
+        flushMovement(player, false);            // pay out the movement window once it's old enough
         Vec3 pos = player.position();
         Vec3 last = LAST_POS.put(player.getUUID(), pos);
         if (!enabled() || last == null || player.isPassenger()) return;
@@ -656,11 +685,45 @@ public final class HandlerLearnByDoing {
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance <= 0) return;
         if (player.isSprinting() && player.onGround()) {
-            if (distance < 2) give(player, AGILITY, distance * rates().sprintAgility);
+            if (distance < 2) moveXp(player, distance * rates().sprintAgility);
         } else if (distance < 10) {
             double perBlock = flightXpPerBlock(player);
-            if (perBlock > 0) give(player, AGILITY, Math.min(distance, rates().flightMaxPerTick) * perBlock);
+            if (perBlock > 0) moveXp(player, Math.min(distance, rates().flightMaxPerTick) * perBlock);
         }
+    }
+
+    // ---------------------------------------------------------------- movement window (no XP for circles)
+
+    // player -> agility XP from sprinting, jumping and flying not paid yet, and where/when its window started
+    private record MoveWindow(double[] xp, Vec3 start, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, long startTick) {}
+    private static final Map<UUID, MoveWindow> MOVES = new HashMap<>();
+
+    /** Movement XP goes into the player's current window instead of straight to agility. */
+    private static void moveXp(ServerPlayer player, double xp) {
+        MoveWindow window = MOVES.computeIfAbsent(player.getUUID(), id -> newWindow(player));
+        window.xp()[0] += xp;
+    }
+
+    private static MoveWindow newWindow(ServerPlayer player) {
+        return new MoveWindow(new double[1], player.position(), player.level().dimension(), player.level().getGameTime());
+    }
+
+    /**
+     * Closes the player's movement window if it's movementWindowTicks old (or {@code force}): its XP is paid only if
+     * the player ended up at least movementMinNetTravel blocks (horizontally) from where it started, in the same
+     * dimension. Running in circles, jumping in place or an autoclicker going back and forth pays nothing; real
+     * travel pays everything it collected. Public for the pack GameTest.
+     */
+    public static void flushMovement(ServerPlayer player, boolean force) {
+        MoveWindow window = MOVES.get(player.getUUID());
+        if (window == null) return;
+        if (!force && player.level().getGameTime() - window.startTick() < rates().movementWindowTicks) return;
+        MOVES.remove(player.getUUID());
+        Vec3 now = player.position();
+        double dx = now.x - window.start().x, dz = now.z - window.start().z;
+        boolean travelled = player.level().dimension() == window.dimension()
+                && Math.sqrt(dx * dx + dz * dz) >= rates().movementMinNetTravel;
+        if (travelled) give(player, AGILITY, window.xp()[0]);
     }
 
     /**
@@ -690,7 +753,7 @@ public final class HandlerLearnByDoing {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onJump(LivingEvent.LivingJumpEvent event) {
         if (enabled() && event.getEntity() instanceof ServerPlayer player)
-            give(player, AGILITY, rates().jumpAgility);
+            moveXp(player, rates().jumpAgility);   // counts only if the window shows real travel
     }
 
     /** Drops per-player bookkeeping on logout (the XP itself is saved in the capability). */
@@ -699,5 +762,6 @@ public final class HandlerLearnByDoing {
         LAST_POS.remove(event.getEntity().getUUID());
         DIRTY.remove(event.getEntity().getUUID());
         USES.remove(event.getEntity().getUUID());
+        MOVES.remove(event.getEntity().getUUID());
     }
 }
