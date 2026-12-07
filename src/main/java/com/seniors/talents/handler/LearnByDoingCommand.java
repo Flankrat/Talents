@@ -58,7 +58,11 @@ public final class LearnByDoingCommand {
             say(context, String.format("  crafted from unlocked parts: +%.2f building", HandlerLearnByDoing.lockBonus(held, 0)));
             say(context, String.format("  in a loot chest: %.2f gathering per stack (before the chest tier)",
                     rates.chestStackGathering + lock * rates.chestLockGathering));
-            say(context, String.format("  as an ore (if it's in forge:ores): +%.2f mining", lock * rates.oreLockMining));
+            say(context, String.format("  as an ore (if it's in forge:ores): +%.2f mining", Math.pow(lock, rates.oreLockPower) * rates.oreLockMining));
+            HandlerLearnByDoingConfig.UseXp use = rates.useXp(held);
+            if (use != null) say(context, String.format("  used up by a right-click: +%.2f %s", use.xp(), use.aptitude()));
+            if (HandlerLearnByDoing.foodXp(held.copyWithCount(1)) > 0)
+                say(context, String.format("  cooked or crafted: +%.2f farming each", HandlerLearnByDoing.foodXp(held.copyWithCount(1))));
         }
         Entity looked = lookedAt(player);
         if (looked != null)

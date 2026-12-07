@@ -28,6 +28,9 @@ public final class StationXp {
     // highest lock level among the station's input slots before the click, and the lock XP the output adds
     private static int inputLock;
     private static double lockBonus;
+    // the output's item and farming XP per item if it's food, remembered before the click
+    private static net.minecraft.world.item.Item outputItem;
+    private static double foodPerItem;
 
     private StationXp() {}
 
@@ -50,6 +53,8 @@ public final class StationXp {
         }
         // worked out now: once taken, the output stack may be empty (and an empty stack's item is air)
         lockBonus = HandlerLearnByDoing.lockBonus(stack, inputLock);
+        outputItem = stack.getItem();
+        foodPerItem = HandlerLearnByDoing.foodXp(stack.copyWithCount(1));   // meals from a cooking pot
     }
 
     /**
@@ -67,8 +72,13 @@ public final class StationXp {
             String id = menuId(menu);
             HandlerLearnByDoingConfig rates = HandlerLearnByDoingConfig.HANDLER.instance();
             // the station's own XP, plus the lock levels the output gained over its inputs (smithing a netherite sword)
-            HandlerLearnByDoing.give(serverPlayer, rates.stationAptitude(id),
-                    rates.stationXp(id) + lockBonus);
+            String aptitude = rates.stationAptitude(id);
+            HandlerLearnByDoing.give(serverPlayer, aptitude, rates.stationXp(id) + lockBonus);
+            // farming stations: each food item taken pays by how filling it is (a shift-click can take a stack)
+            if (HandlerLearnByDoing.FARMING.equals(aptitude) && foodPerItem > 0) {
+                int taken = countBefore - (now.is(outputItem) && now == before ? now.getCount() : 0);
+                HandlerLearnByDoing.give(serverPlayer, aptitude, Math.max(1, taken) * foodPerItem);
+            }
         }
     }
 
