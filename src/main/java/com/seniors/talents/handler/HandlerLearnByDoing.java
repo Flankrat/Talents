@@ -2,6 +2,7 @@ package com.seniors.talents.handler;
 
 import com.kettle.pml.core.DamageControl;
 import com.kettle.pml.util.AdvancedDamageSource;
+import com.seniors.talents.client.core.Aptitudes;
 import com.seniors.talents.common.capability.AptitudeCapability;
 import com.seniors.talents.network.packet.client.SyncAptitudeCapabilityCP;
 import com.seniors.talents.network.packet.common.AptitudeLevelUpSP;
@@ -10,21 +11,35 @@ import com.seniors.talents.registry.aptitude.Aptitude;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.Container;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraftforge.registries.ForgeRegistries;
+import top.theillusivec4.curios.api.CuriosApi;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
@@ -53,6 +68,7 @@ import net.minecraftforge.server.ServerLifecycleHooks;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -72,6 +88,15 @@ import java.util.UUID;
  *   <li>XP spent on enchanting, anvils and Golden Osmosis, brewing, and casting Wizardry spells from a wand
  *       ({@link com.seniors.talents.integration.WizardryLearnByDoing}) -> magic; sprinting and jumping -> agility</li>
  *   <li>crafting and workstations (anvil, smithing table, ... see {@link StationXp}) -> building</li>
+ * </ul>
+ * Late-game sources, most scaled by the Talents lock level of what's involved ({@link #lockLevel}):
+ * <ul>
+ *   <li>ores by their lock level -> mining; crafted or smithed gear by the lock levels it gains -> building</li>
+ *   <li>loot chests the first time they're opened, by stacks, their lock levels and the chest's tier
+ *       ({@link LearnByDoingLoot}) -> gathering; fishing by junk/fish/treasure -> gathering</li>
+ *   <li>taming by the animal's max health ({@link LearnByDoingTaming}) and breeding by the parent's -> farming</li>
+ *   <li>projectile hits by health taken off and distance, and elytra or survival flight per block -> agility</li>
+ *   <li>Wizardry spell discovery, arcane tomes and wand upgrades, and Tarnished Relics identification -> magic</li>
  * </ul>
  * Every handler runs at LOWEST priority, so other mods' changes to the event (and cancels) come first.
  */
@@ -115,6 +140,14 @@ public final class HandlerLearnByDoing {
     }
 
     /**
+     * Same as {@link #canBuyLevel(int)}, but creative players can always buy (for testing): they already level for
+     * free, and learn by doing gives them nothing, so without this they'd be stuck at learnByDoingMaxBoughtLevel.
+     */
+    public static boolean canBuyLevel(Player player, int currentLevel) {
+        return player.isCreative() || canBuyLevel(currentLevel);
+    }
+
+    /**
      * Points of learn-by-doing XP an aptitude at this level needs for the next one. While the level can still be
      * bought, that's the buy cost times learnByDoingBuyableCostMultiplier: the XP orbs from the same actions can buy
      * it too, so those levels came about twice as fast as the ones above. Used by give() and the screen.
@@ -129,6 +162,46 @@ public final class HandlerLearnByDoing {
         return HandlerLearnByDoingConfig.HANDLER.instance();
     }
 
+    // ---------------------------------------------------------------- item locks as a late-game scale
+
+    /**
+     * An item's lock level: the highest aptitude level any of its locks in talents.lockItems.json5 needs (0 if it has
+     * none). The pack locks almost every late-game item and block (iron ore at mining 4, dragonbone gear at 24), so this
+     * makes late-game mining, crafting and loot worth more without a separate list to keep up to date.
+     */
+    public static int lockLevel(Item item) {
+        List<Aptitudes> locks = HandlerAptitude.getValue(item);
+        int level = 0;
+        if (locks != null) for (Aptitudes lock : locks) level = Math.max(level, lock.getAptitudeLvl());
+        return level;
+    }
+
+    public static int lockLevel(ItemStack stack) {
+        return stack.isEmpty() ? 0 : lockLevel(stack.getItem());
+    }
+
+    /**
+     * Lock XP for making {@code output}: craftLockBuilding per lock level it has above the highest-locked ingredient.
+     * Only unstackable outputs (gear) count, and only the levels gained, so dyeing a shulker box, repairing or
+     * renaming gives nothing while a diamond -> netherite upgrade gives the 8 levels it adds.
+     */
+    public static double lockBonus(ItemStack output, int inputLock) {
+        if (output.isEmpty() || output.isStackable()) return 0;
+        return Math.max(0, lockLevel(output) - inputLock) * rates().craftLockBuilding;
+    }
+
+    // ---------------------------------------------------------------- debug log (/talents_lbd debug)
+
+    // players who asked to see every learn-by-doing gain in chat
+    private static final Set<UUID> DEBUG = new HashSet<>();
+
+    /** Turns the per-gain chat log on or off for a player; returns the new state. */
+    public static boolean toggleDebug(ServerPlayer player) {
+        if (DEBUG.remove(player.getUUID())) return false;
+        DEBUG.add(player.getUUID());
+        return true;
+    }
+
     // ---------------------------------------------------------------- giving XP and levelling up
 
     /**
@@ -137,7 +210,12 @@ public final class HandlerLearnByDoing {
      * cost while the player is at the global level limit (so it levels as soon as the limit is raised).
      */
     public static void give(ServerPlayer player, String aptitudeName, double vanillaXp) {
-        if (!enabled() || vanillaXp <= 0 || player instanceof FakePlayer || player.isCreative() || player.isSpectator()) return;
+        if (!enabled() || vanillaXp <= 0 || player instanceof FakePlayer || player.isSpectator()) return;
+        // debug log: every gain worth showing (sprint/jump/flight ticks are too small and would flood the chat)
+        if (DEBUG.contains(player.getUUID()) && vanillaXp * rates().scale >= 0.1)
+            player.sendSystemMessage(Component.literal(String.format("[LBD] +%.2f %s", vanillaXp * rates().scale, aptitudeName))
+                    .withStyle(ChatFormatting.GRAY));
+        if (player.isCreative()) return;   // creative gains nothing (the debug line above still shows what it would)
         Aptitude aptitude = RegistryAptitudes.getAptitude(aptitudeName);
         AptitudeCapability capability = AptitudeCapability.get(player);
         if (aptitude == null || capability == null) return;
@@ -258,6 +336,38 @@ public final class HandlerLearnByDoing {
         if (source instanceof ServerPlayer attacker && event.getEntity() != attacker
                 && event.getSource().is(DamageTypeTags.WITCH_RESISTANT_TO))   // vanilla's list of magic damage types
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
+        else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() instanceof Projectile)
+            rangedHit(attacker, event.getEntity(), amount);
+    }
+
+    // persistent-data key on a mob: health worth of ranged hits already counted on it (for rangedHitTargetCap)
+    private static final String RANGED_HIT_TOTAL = "talents_ranged_hit_total";
+
+    /**
+     * A projectile the player shot hurt a mob -> agility, per point of health it took off (the caller already capped
+     * it at the mob's health), times a distance bonus. Arrows, bolts, thrown weapons, gun bullets and blunderbuss
+     * pellets all count; spells are magic damage and go to magic instead. Players, pets (anyone's), armor stands and
+     * mobs with no AI give nothing, and small passive animals give nothing (they can be bred or hatched endlessly).
+     */
+    private static void rangedHit(ServerPlayer player, LivingEntity target, float health) {
+        HandlerLearnByDoingConfig rates = rates();
+        if (health <= 0 || target == player || target instanceof Player || !(target instanceof Mob mob) || mob.isNoAi()) return;
+        if (target instanceof OwnableEntity pet && pet.getOwnerUUID() != null) return;
+        if (!(target instanceof Enemy) && target.getType().getCategory().isFriendly()
+                && target.getMaxHealth() < rates.rangedHitPassiveMinHealth) return;
+
+        // each mob only counts up to rangedHitTargetCap x its max health in total, so one that heals can't be farmed
+        CompoundTag data = target.getPersistentData();
+        double counted = data.getDouble(RANGED_HIT_TOTAL);
+        double room = target.getMaxHealth() * rates.rangedHitTargetCap - counted;
+        double counts = Math.min(health, room);
+        if (counts <= 0) return;
+        data.putDouble(RANGED_HIT_TOTAL, counted + counts);
+
+        // distance bonus: 1x up to rangedBonusFrom blocks, rising to rangedBonusMax at rangedBonusTo
+        double span = Math.max(1e-3, rates.rangedBonusTo - rates.rangedBonusFrom);
+        double t = Math.max(0, Math.min(1, (player.distanceTo(target) - rates.rangedBonusFrom) / span));
+        give(player, AGILITY, counts * rates.rangedHitAgility * (1 + t * (rates.rangedBonusMax - 1)));
     }
 
     /**
@@ -304,6 +414,22 @@ public final class HandlerLearnByDoing {
             give(player, GATHERING, rates.logGathering);
         else if (grownCrop)
             give(player, FARMING, rates.cropFarming);
+        if (state.is(FORGE_ORES)) give(player, MINING, oreLockXp(player, event, state));
+    }
+
+    /**
+     * Mining XP for an ore's lock level (iron ore locked at mining 4 -> 4 x oreLockMining). Nothing with silk touch, or
+     * when the ore drops itself: either way it could be placed back and mined again for the same XP.
+     */
+    private static double oreLockXp(ServerPlayer player, BlockEvent.BreakEvent event, BlockState state) {
+        int lock = lockLevel(state.getBlock().asItem());
+        if (lock <= 0 || !(event.getLevel() instanceof ServerLevel level)) return 0;
+        ItemStack tool = player.getMainHandItem();
+        if (EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, tool) > 0) return 0;
+        Item self = state.getBlock().asItem();
+        for (ItemStack drop : Block.getDrops(state, level, event.getPos(), level.getBlockEntity(event.getPos()), player, tool))
+            if (drop.is(self)) return 0;
+        return lock * rates().oreLockMining;
     }
 
     /** A crop at its last growth stage: vanilla-style crops, or anything in minecraft:crops with a maxed "age". */
@@ -326,18 +452,34 @@ public final class HandlerLearnByDoing {
 
     // ---------------------------------------------------------------- fishing, breeding, smelting, brewing
 
-    /** A catch -> gathering, at vanilla's fishing XP (1 to 6, rolled here since the event doesn't carry it). */
+    /**
+     * A catch -> gathering, by what was caught: junk, a fish, or treasure (enchanted, unstackable, locked, or above
+     * common rarity: books, bows, rods, saddles, nautilus shells, relics...). Treasure adds its lock level too.
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onFished(ItemFishedEvent event) {
-        if (enabled() && event.getEntity() instanceof ServerPlayer player)
-            give(player, GATHERING, (1 + player.getRandom().nextInt(6)) * rates().fishingGathering);
+        if (!enabled() || event.isCanceled() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        HandlerLearnByDoingConfig rates = rates();
+        double xp = 0;
+        for (ItemStack caught : event.getDrops()) {
+            if (caught.is(ItemTags.FISHES)) xp += rates.fishingFish;
+            else if (caught.isEnchanted() || !caught.isStackable() || lockLevel(caught) > 0 || caught.getRarity() != Rarity.COMMON)
+                xp += rates.fishingTreasure + lockLevel(caught) * rates.chestLockGathering;
+            else xp += rates.fishingJunk;
+        }
+        give(player, GATHERING, xp * rates.fishingGathering);
     }
 
-    /** Breeding two animals -> farming, at vanilla's breeding XP (1 to 7). */
+    // persistent-data key on a baby from breeding, so becoming its parent's pet doesn't count as taming it
+    public static final String BRED = "talents_bred";
+
+    /** Breeding two animals -> farming, at vanilla's breeding XP (1 to 7) plus a share of the parent's max health. */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onBreed(BabyEntitySpawnEvent event) {
-        if (enabled() && event.getCausedByPlayer() instanceof ServerPlayer player)
-            give(player, FARMING, (1 + player.getRandom().nextInt(7)) * rates().breedingFarming);
+        if (event.getChild() != null) event.getChild().getPersistentData().putBoolean(BRED, true);
+        if (enabled() && !event.isCanceled() && event.getCausedByPlayer() instanceof ServerPlayer player)
+            give(player, FARMING, (1 + player.getRandom().nextInt(7)) * rates().breedingFarming
+                    + event.getParentA().getMaxHealth() * rates().breedHealthFarming);
     }
 
     /** Taking furnace output: the recipe's XP goes to farming (food), mining (ingots, gems, nuggets) or building. */
@@ -371,11 +513,17 @@ public final class HandlerLearnByDoing {
             give(player, MAGIC, rates().brewingMagic);
     }
 
-    /** Crafting in a crafting table or the inventory grid -> building, per craft. */
+    /**
+     * Crafting in a crafting table or the inventory grid -> building, per craft, plus the lock levels the output gains
+     * over its ingredients ({@link #lockBonus}). The ingredients are still in the grid when this fires.
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onCrafted(PlayerEvent.ItemCraftedEvent event) {
-        if (enabled() && event.getEntity() instanceof ServerPlayer player)
-            give(player, BUILDING, rates().craftBuilding);
+        if (!enabled() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        int inputLock = 0;
+        Container grid = event.getInventory();
+        for (int i = 0; i < grid.getContainerSize(); i++) inputLock = Math.max(inputLock, lockLevel(grid.getItem(i)));
+        give(player, BUILDING, rates().craftBuilding + lockBonus(event.getCrafting(), inputLock));
     }
 
     // ---------------------------------------------------------------- levels spent
@@ -428,16 +576,49 @@ public final class HandlerLearnByDoing {
 
     // ---------------------------------------------------------------- movement
 
-    /** Distance sprinted on the ground -> agility (teleports and fast travel over 2 blocks a tick don't count). */
+    /**
+     * Distance sprinted on the ground or flown -> agility, by horizontal distance (hovering gives nothing). Teleports
+     * and fast travel don't count: over 2 blocks a tick sprinting, over 10 flying. Flight speed is capped at
+     * flightMaxPerTick, so rockets don't multiply it.
+     */
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         Vec3 pos = player.position();
         Vec3 last = LAST_POS.put(player.getUUID(), pos);
-        if (!enabled() || last == null || !player.isSprinting() || !player.onGround() || player.isPassenger()) return;
+        if (!enabled() || last == null || player.isPassenger()) return;
         double dx = pos.x - last.x, dz = pos.z - last.z;
         double distance = Math.sqrt(dx * dx + dz * dz);
-        if (distance < 2) give(player, AGILITY, distance * rates().sprintAgility);
+        if (distance <= 0) return;
+        if (player.isSprinting() && player.onGround()) {
+            if (distance < 2) give(player, AGILITY, distance * rates().sprintAgility);
+        } else if (distance < 10) {
+            double perBlock = flightXpPerBlock(player);
+            if (perBlock > 0) give(player, AGILITY, Math.min(distance, rates().flightMaxPerTick) * perBlock);
+        }
+    }
+
+    /**
+     * Agility per block for how the player is flying, or 0 when they aren't: elytra gliding (and anything that glides
+     * like one), or survival creative-style flight, at the rate of the first listed curio worn (Trinkets and Baubles'
+     * dragon ring uses mana, its fairy ring is free) or otherFlightAgility. Creative mode itself never counts.
+     */
+    private static double flightXpPerBlock(ServerPlayer player) {
+        HandlerLearnByDoingConfig rates = rates();
+        if (player.isFallFlying()) return rates.elytraAgility;
+        if (!player.getAbilities().flying || player.isCreative() || player.isSpectator()) return 0;
+        for (String id : rates.flightCurioIds()) {
+            ResourceLocation key = ResourceLocation.tryParse(id);
+            Item item = key == null ? null : ForgeRegistries.ITEMS.getValue(key);   // air when the mod isn't installed
+            if (item != null && item != Items.AIR && wearsCurio(player, item)) return rates.flightCurioXp(id);
+        }
+        return rates.otherFlightAgility;
+    }
+
+    /** Whether the player wears this item in a curio slot. */
+    private static boolean wearsCurio(ServerPlayer player, Item item) {
+        return CuriosApi.getCuriosInventory(player).resolve()
+                .flatMap(curios -> curios.findFirstCurio(item)).isPresent();
     }
 
     /** Each jump -> agility. */

@@ -19,7 +19,11 @@
     "ClientboundSetEntityMotionPacketMixin",
     "DragonEggBlockMixin",
     "MemoryAccessorMixin",
-    "MixAbstractContainerMenu"
+    "MixAbstractContainerMenu",
+    "MixTamableAnimal",
+    "MixEntityLoad",
+    "MixLycanitesTameable",
+    "MixLootTableFill"
   ],
   "injectors": {
     "defaultRequire": 1
