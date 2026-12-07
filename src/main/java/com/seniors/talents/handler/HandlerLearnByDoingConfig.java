@@ -189,6 +189,31 @@ public class HandlerLearnByDoingConfig {
     @SerialEntry(comment = "Flight: most blocks counted per tick (anything faster, like rockets, counts as this).")
     public double flightMaxPerTick = 3.0;
 
+    // ------------------------------------------------------------ farm guards, group play, feedback
+
+    @SerialEntry(comment = "Blocks a player places are remembered (saved with the chunk). Breaking one gives no mining/gathering XP (crops still count), and placing a block where a placed block was broken less than this many ticks ago gives no building XP. Stops place-and-break loops.")
+    public int placedBlockCooldownTicks = 12000;
+    @SerialEntry(comment = "Kill XP is full once players (and their pets) took at least this share of the mob's max health off it, and less below that, so a mob farm that drops mobs to 1 health for a player to finish pays almost nothing. Fire, poison and the like don't count as the player's. 0 turns it off.")
+    public double killPlayerDamageShare = 0.5;
+    @SerialEntry(comment = "Kill and hit XP from mobs a spawner made is multiplied by this (spawner farms). 1 = no change.")
+    public double spawnerMobFactor = 0.25;
+
+    @SerialEntry(comment = "Attack XP per point of health a player's melee hit takes off a mob (overkill doesn't count), so everyone in a fight earns, not just the killing blow. Same guards as ranged hits.")
+    public double meleeHitAttack = 0.1;
+    @SerialEntry(comment = "Melee hits: a mob only counts up to this many times its max health in total.")
+    public double meleeHitTargetCap = 2.0;
+    @SerialEntry(comment = "Loot chests: other players within this many blocks of the one who opens it also get XP for it.")
+    public double chestShareRadius = 32.0;
+    @SerialEntry(comment = "Loot chests: share of the chest's XP the other nearby players get (the opener gets all of it).")
+    public double chestShareFraction = 0.5;
+    @SerialEntry(comment = "Loot chests: only players who moved or hit something within this many ticks get a share (no XP for standing AFK next to someone looting).")
+    public int chestShareActiveTicks = 1200;
+
+    @SerialEntry(comment = "Show players an action-bar line with their aptitude XP gains (\"+9.6 Mining\"). Each player can switch it with /talents_lbd popups.")
+    public boolean gainPopupsByDefault = false;
+    @SerialEntry(comment = "Smallest total gain (per aptitude, over a second) shown in the action bar.")
+    public double gainPopupMin = 0.5;
+
     // magic: Electroblob's Wizardry and Tarnished Relics
     @SerialEntry(comment = "Electroblob's Wizardry: magic XP for discovering a spell, by tier (novice, apprentice, advanced, master). Commands don't count.")
     public List<Double> spellDiscoveryMagic = Arrays.asList(2.0, 6.0, 15.0, 40.0);

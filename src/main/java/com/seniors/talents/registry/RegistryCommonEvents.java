@@ -147,6 +147,7 @@ public class RegistryCommonEvents {
                 ConfigSyncCP.sendToPlayer(serverPlayer);
                 CommonConfigSyncCP.sendToPlayer(serverPlayer);
                 DynamicConfigSyncCP.sendToPlayer(serverPlayer);
+                com.seniors.talents.network.packet.client.LearnByDoingConfigSyncCP.sendToPlayer(serverPlayer);   // for the XP tooltips
                 ResourceLoader.load();
             }
         }

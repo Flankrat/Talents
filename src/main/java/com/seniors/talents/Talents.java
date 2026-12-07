@@ -8,6 +8,8 @@ import com.seniors.talents.handler.HandlerLearnByDoing;
 import com.seniors.talents.handler.LearnByDoingCommand;
 import com.seniors.talents.handler.LearnByDoingGrowth;
 import com.seniors.talents.handler.LearnByDoingTaming;
+import com.seniors.talents.handler.LearnByDoingFeedback;
+import com.seniors.talents.handler.LearnByDoingPlaced;
 import com.seniors.talents.integration.FirstAidEventsCompat;
 import com.seniors.talents.integration.RelicsLearnByDoing;
 import com.seniors.talents.integration.WizardryLearnByDoing;
@@ -71,6 +73,8 @@ public class Talents {
 		MinecraftForge.EVENT_BUS.register(LearnByDoingTaming.class);    // learn by doing: taming -> farming
 		MinecraftForge.EVENT_BUS.register(LearnByDoingCommand.class);   // /talents_lbd debug|worth, for balancing
 		MinecraftForge.EVENT_BUS.register(LearnByDoingGrowth.class);    // learn by doing: dragon stages, pet levels -> farming
+		MinecraftForge.EVENT_BUS.register(LearnByDoingFeedback.class);  // learn by doing: action-bar popups and /talents_lbd stats
+		MinecraftForge.EVENT_BUS.register(LearnByDoingPlaced.class);    // learn by doing: remembers player-placed blocks
 		RelicsLearnByDoing.register();                                  // Tarnished Relics identification -> magic (if installed)
 		if (FMLLoader.getLoadingModList().getModFileById("ebwizardry") != null) {
 			WizardryLearnByDoing.register();   // wand spells -> magic XP (only loaded with Electroblob's Wizardry)

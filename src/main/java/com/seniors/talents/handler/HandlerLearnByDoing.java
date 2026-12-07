@@ -46,6 +46,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import top.theillusivec4.curios.api.CuriosApi;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -230,8 +232,11 @@ public final class HandlerLearnByDoing {
         HandlerCommonConfig common = HandlerCommonConfig.HANDLER.instance();
         int level = capability.getAptitudeLevel(aptitude);
         if (level >= common.aptitudeMaxLevel) return;
+        // where this XP came from (the calling handler), for the popups and /talents_lbd stats
+        double gain = vanillaXp * rates().scale;
+        LearnByDoingFeedback.gained(player, aptitudeName, LearnByDoingFeedback.source(), gain);
 
-        double xp = capability.getAptitudeXp(aptitude) + vanillaXp * rates().scale;
+        double xp = capability.getAptitudeXp(aptitude) + gain;
         boolean leveled = false;
         while (level < common.aptitudeMaxLevel) {
             int needed = doingPoints(level);
@@ -296,6 +301,7 @@ public final class HandlerLearnByDoing {
         HandlerLearnByDoingConfig rates = rates();
         double xp = event.getDroppedExperience();
         if (isInfernal(mob)) xp += rates.infernalBonusXp;
+        xp *= spawnerFactor(mob) * playerDamageFactor(mob);
         if (mob.getPersistentData().getBoolean(RANGED_KILL)) {
             give(player, AGILITY, xp * rates.rangedKillAgility);
             give(player, ATTACK, xp * rates.rangedKillAttack);
@@ -304,6 +310,16 @@ public final class HandlerLearnByDoing {
             give(player, ATTACK, xp * rates.meleeKillAttack);
             give(player, DEFENSE, xp * rates.meleeKillDefense);
         }
+    }
+
+    /**
+     * Kill XP share for how much of the mob players hurt themselves: 1 once they took killPlayerDamageShare of its max
+     * health, scaling down to 0 below that. A farm that drops mobs to 1 health for a player to finish pays ~nothing.
+     */
+    private static double playerDamageFactor(LivingEntity mob) {
+        double share = rates().killPlayerDamageShare;
+        if (share <= 0) return 1;
+        return Math.min(1, mob.getPersistentData().getDouble(PLAYER_DAMAGE) / (mob.getMaxHealth() * share));
     }
 
     // Infernal Mobs' "is this an elite" check, looked up once by reflection (null when Infernal Mobs isn't installed)
@@ -345,36 +361,75 @@ public final class HandlerLearnByDoing {
             give(attacker, MAGIC, amount * rates().magicDamageMagic);
         else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() instanceof Projectile)
             rangedHit(attacker, event.getEntity(), amount);
+        else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() == attacker)
+            meleeHit(attacker, event.getEntity(), amount);
+        if (source instanceof ServerPlayer attacker) active(attacker);   // fighting isn't AFK
+        // health players (or their pets) took off a mob, for scaling its kill XP (killPlayerDamageShare)
+        Entity owner = source instanceof OwnableEntity pet ? pet.getOwner() : source;
+        if (owner instanceof ServerPlayer && !(event.getEntity() instanceof Player)) {
+            CompoundTag data = event.getEntity().getPersistentData();
+            data.putDouble(PLAYER_DAMAGE, data.getDouble(PLAYER_DAMAGE) + amount);
+        }
     }
 
-    // persistent-data key on a mob: health worth of ranged hits already counted on it (for rangedHitTargetCap)
-    private static final String RANGED_HIT_TOTAL = "talents_ranged_hit_total";
+    // persistent-data keys on a mob: health players took off it, and whether a spawner made it
+    private static final String PLAYER_DAMAGE = "talents_player_damage", FROM_SPAWNER = "talents_from_spawner";
+
+    /** Marks mobs a spawner made (vanilla and modded spawners spawn with the SPAWNER type). */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onFinalizeSpawn(net.minecraftforge.event.entity.living.MobSpawnEvent.FinalizeSpawn event) {
+        if (!event.isCanceled() && event.getSpawnType() == net.minecraft.world.entity.MobSpawnType.SPAWNER)
+            event.getEntity().getPersistentData().putBoolean(FROM_SPAWNER, true);
+    }
+
+    /** Multiplier for kill and hit XP from this mob: spawnerMobFactor for spawner mobs, else 1. */
+    private static double spawnerFactor(LivingEntity mob) {
+        return mob.getPersistentData().getBoolean(FROM_SPAWNER) ? rates().spawnerMobFactor : 1;
+    }
+
+    // persistent-data keys on a mob: health worth of ranged / melee hits already counted on it (for the target caps)
+    private static final String RANGED_HIT_TOTAL = "talents_ranged_hit_total", MELEE_HIT_TOTAL = "talents_melee_hit_total";
 
     /**
      * A projectile the player shot hurt a mob -> agility, per point of health it took off (the caller already capped
      * it at the mob's health), times a distance bonus. Arrows, bolts, thrown weapons, gun bullets and blunderbuss
-     * pellets all count; spells are magic damage and go to magic instead. Players, pets (anyone's), armor stands and
-     * mobs with no AI give nothing, and small passive animals give nothing (they can be bred or hatched endlessly).
+     * pellets all count; spells are magic damage and go to magic instead.
      */
     private static void rangedHit(ServerPlayer player, LivingEntity target, float health) {
         HandlerLearnByDoingConfig rates = rates();
-        if (health <= 0 || target == player || target instanceof Player || !(target instanceof Mob mob) || mob.isNoAi()) return;
-        if (target instanceof OwnableEntity pet && pet.getOwnerUUID() != null) return;
-        if (!(target instanceof Enemy) && target.getType().getCategory().isFriendly()
-                && target.getMaxHealth() < rates.rangedHitPassiveMinHealth) return;
-
-        // each mob only counts up to rangedHitTargetCap x its max health in total, so one that heals can't be farmed
-        CompoundTag data = target.getPersistentData();
-        double counted = data.getDouble(RANGED_HIT_TOTAL);
-        double room = target.getMaxHealth() * rates.rangedHitTargetCap - counted;
-        double counts = Math.min(health, room);
+        double counts = hitCounts(player, target, health, RANGED_HIT_TOTAL, rates.rangedHitTargetCap);
         if (counts <= 0) return;
-        data.putDouble(RANGED_HIT_TOTAL, counted + counts);
-
         // distance bonus: 1x up to rangedBonusFrom blocks, rising to rangedBonusMax at rangedBonusTo
         double span = Math.max(1e-3, rates.rangedBonusTo - rates.rangedBonusFrom);
         double t = Math.max(0, Math.min(1, (player.distanceTo(target) - rates.rangedBonusFrom) / span));
         give(player, AGILITY, counts * rates.rangedHitAgility * (1 + t * (rates.rangedBonusMax - 1)));
+    }
+
+    /**
+     * The player hit a mob in melee -> attack, per point of health taken off. Kill XP only reaches the killing blow, so
+     * without this the rest of a group fighting a boss earned nothing for their damage.
+     */
+    private static void meleeHit(ServerPlayer player, LivingEntity target, float health) {
+        double counts = hitCounts(player, target, health, MELEE_HIT_TOTAL, rates().meleeHitTargetCap);
+        if (counts > 0) give(player, ATTACK, counts * rates().meleeHitAttack);
+    }
+
+    /**
+     * How much of a hit's health counts, after the guards both hit sources share: players, pets (anyone's), armor
+     * stands, mobs with no AI and small passive animals (they can be bred or hatched endlessly) give nothing, and each
+     * mob counts up to {@code cap} x its max health in total under {@code key}, so one that heals can't be farmed.
+     */
+    private static double hitCounts(ServerPlayer player, LivingEntity target, float health, String key, double cap) {
+        if (health <= 0 || target == player || target instanceof Player || !(target instanceof Mob mob) || mob.isNoAi()) return 0;
+        if (target instanceof OwnableEntity pet && pet.getOwnerUUID() != null) return 0;
+        if (!(target instanceof Enemy) && target.getType().getCategory().isFriendly()
+                && target.getMaxHealth() < rates().rangedHitPassiveMinHealth) return 0;
+        CompoundTag data = target.getPersistentData();
+        double counted = data.getDouble(key);
+        double counts = Math.min(health, target.getMaxHealth() * cap - counted);
+        if (counts <= 0) return 0;
+        data.putDouble(key, counted + counts);
+        return counts * spawnerFactor(target);
     }
 
     /**
@@ -413,6 +468,9 @@ public final class HandlerLearnByDoing {
         HandlerLearnByDoingConfig rates = rates();
         BlockState state = event.getState();
         boolean grownCrop = isGrownCrop(state);
+        // a block a player placed pays nothing when broken (else place + break is endless XP); crops still count
+        if (event.getLevel() instanceof Level level && LearnByDoingPlaced.broken(level, event.getPos())
+                && !grownCrop && !state.is(BlockTags.CROPS)) return;
         give(player, grownCrop ? FARMING : MINING, event.getExpToDrop() * rates.blockXp);
         if (state.is(FORGE_STONE) || state.is(FORGE_ORES) || state.is(FORGE_NETHERRACK)
                 || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER))
@@ -451,10 +509,15 @@ public final class HandlerLearnByDoing {
         return false;
     }
 
-    /** Placing a block -> building. */
+    /**
+     * Placing a block -> building. The block is remembered as player-placed; putting one back where a placed block was
+     * just broken pays nothing (see {@link LearnByDoingPlaced}).
+     */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
-        if (enabled() && event.getEntity() instanceof ServerPlayer player)
+        if (!enabled() || event.isCanceled() || !(event.getEntity() instanceof ServerPlayer player)
+                || !(event.getLevel() instanceof Level level)) return;
+        if (LearnByDoingPlaced.placed(level, event.getPos()))
             give(player, BUILDING, rates().placeBuilding);
     }
 
@@ -651,16 +714,31 @@ public final class HandlerLearnByDoing {
         if (!USES.isEmpty()) checkUses(player);   // items used up by this tick's right-clicks
         Vec3 pos = player.position();
         Vec3 last = LAST_POS.put(player.getUUID(), pos);
-        if (!enabled() || last == null || player.isPassenger()) return;
+        if (last == null) return;
         double dx = pos.x - last.x, dz = pos.z - last.z;
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance <= 0) return;
+        active(player);                          // moved (walking, riding...): not AFK, for chest sharing
+        if (!enabled() || player.isPassenger()) return;
         if (player.isSprinting() && player.onGround()) {
             if (distance < 2) give(player, AGILITY, distance * rates().sprintAgility);
         } else if (distance < 10) {
             double perBlock = flightXpPerBlock(player);
             if (perBlock > 0) give(player, AGILITY, Math.min(distance, rates().flightMaxPerTick) * perBlock);
         }
+    }
+
+    // player -> game time they last moved or hit something (players standing AFK get no share of others' chests)
+    private static final Map<UUID, Long> LAST_ACTIVE = new HashMap<>();
+
+    private static void active(ServerPlayer player) {
+        LAST_ACTIVE.put(player.getUUID(), player.level().getGameTime());
+    }
+
+    /** Whether the player moved or hit something within chestShareActiveTicks. */
+    public static boolean recentlyActive(ServerPlayer player) {
+        Long at = LAST_ACTIVE.get(player.getUUID());
+        return at != null && player.level().getGameTime() - at <= rates().chestShareActiveTicks;
     }
 
     /**
@@ -699,5 +777,6 @@ public final class HandlerLearnByDoing {
         LAST_POS.remove(event.getEntity().getUUID());
         DIRTY.remove(event.getEntity().getUUID());
         USES.remove(event.getEntity().getUUID());
+        LAST_ACTIVE.remove(event.getEntity().getUUID());
     }
 }
