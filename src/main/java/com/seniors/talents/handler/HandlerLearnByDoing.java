@@ -24,6 +24,10 @@ import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.Container;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraftforge.event.entity.item.ItemTossEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import java.util.ArrayList;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -91,7 +95,10 @@ import java.util.UUID;
  * </ul>
  * Late-game sources, most scaled by the Talents lock level of what's involved ({@link #lockLevel}):
  * <ul>
- *   <li>ores by their lock level -> mining; crafted or smithed gear by the lock levels it gains -> building</li>
+ *   <li>ores by their lock level squared -> mining; crafted or smithed gear by the lock levels it gains -> building</li>
+ *   <li>listed items used up by a right-click (chest/crate upgrades, socketed gems; {@link #onRightClickItem}) ->
+ *       their aptitude; meals from a cooking pot or crafted, by how filling they are -> farming</li>
+ *   <li>dragons reaching a new stage and Lycanites pets reaching a new level ({@link LearnByDoingGrowth}) -> farming</li>
  *   <li>loot chests the first time they're opened, by stacks, their lock levels and the chest's tier
  *       ({@link LearnByDoingLoot}) -> gathering; fishing by junk/fish/treasure -> gathering</li>
  *   <li>taming by the animal's max health ({@link LearnByDoingTaming}) and breeding by the parent's -> farming</li>
@@ -418,8 +425,9 @@ public final class HandlerLearnByDoing {
     }
 
     /**
-     * Mining XP for an ore's lock level (iron ore locked at mining 4 -> 4 x oreLockMining). Nothing with silk touch, or
-     * when the ore drops itself: either way it could be placed back and mined again for the same XP.
+     * Mining XP for an ore's lock level: oreLockMining x lock ^ oreLockPower (squared by default, so a diamond ore at lock
+     * 8 is worth 4x an iron ore at lock 4). Nothing with silk touch, or when the ore drops itself: either way it could
+     * be placed back and mined again for the same XP.
      */
     private static double oreLockXp(ServerPlayer player, BlockEvent.BreakEvent event, BlockState state) {
         int lock = lockLevel(state.getBlock().asItem());
@@ -429,7 +437,7 @@ public final class HandlerLearnByDoing {
         Item self = state.getBlock().asItem();
         for (ItemStack drop : Block.getDrops(state, level, event.getPos(), level.getBlockEntity(event.getPos()), player, tool))
             if (drop.is(self)) return 0;
-        return lock * rates().oreLockMining;
+        return Math.pow(lock, rates().oreLockPower) * rates().oreLockMining;
     }
 
     /** A crop at its last growth stage: vanilla-style crops, or anything in minecraft:crops with a maxed "age". */
@@ -524,6 +532,62 @@ public final class HandlerLearnByDoing {
         Container grid = event.getInventory();
         for (int i = 0; i < grid.getContainerSize(); i++) inputLock = Math.max(inputLock, lockLevel(grid.getItem(i)));
         give(player, BUILDING, rates().craftBuilding + lockBonus(event.getCrafting(), inputLock));
+        give(player, FARMING, foodXp(event.getCrafting()));   // crafted meals (sandwiches, pies...) -> farming
+    }
+
+    /** Farming XP for this food: cookFoodFarming per point of hunger it restores, per item (0 if it isn't food). */
+    public static double foodXp(ItemStack stack) {
+        FoodProperties food = stack.isEmpty() ? null : stack.getFoodProperties(null);
+        return food == null ? 0 : food.getNutrition() * rates().cookFoodFarming * stack.getCount();
+    }
+
+    // ---------------------------------------------------------------- items used up by a right-click
+
+    // player -> the item each use-listed right-click started with and how many of it the player had, checked at the
+    // end of the player's tick
+    private record Use(Item item, int had, HandlerLearnByDoingConfig.UseXp xp) {}
+    private static final Map<UUID, List<Use>> USES = new HashMap<>();
+
+    /**
+     * A right-click (on air or a block) with an item in useItems: remember it, and if by the end of the tick the player
+     * has fewer of that item (chest upgrade applied, gem socketed), give its XP. Counted over the whole inventory, so
+     * switching hotbar slots doesn't look like a use; throwing an item that tick cancels it. Right-clicks that do
+     * nothing leave the item there and give nothing, so they can't be spammed.
+     * <p>
+     * Unlike the other handlers these run at HIGHEST and also see cancelled clicks: the count has to be taken before
+     * any mod uses the item, and a mod that uses it often cancels the click afterwards (RLMT socketing does).
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {
+        rememberUse(event.getEntity(), event.getItemStack());
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
+        rememberUse(event.getEntity(), event.getItemStack());
+    }
+
+    /** Throwing an item away isn't using it up. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onToss(ItemTossEvent event) {
+        USES.remove(event.getPlayer().getUUID());
+    }
+
+    private static void rememberUse(Player player, ItemStack stack) {
+        if (!enabled() || !(player instanceof ServerPlayer) || stack.isEmpty()) return;
+        HandlerLearnByDoingConfig.UseXp xp = rates().useXp(stack);
+        if (xp == null) return;
+        List<Use> uses = USES.computeIfAbsent(player.getUUID(), id -> new ArrayList<>());
+        for (Use use : uses) if (use.item() == stack.getItem()) return;   // already watching this item this tick
+        uses.add(new Use(stack.getItem(), player.getInventory().countItem(stack.getItem()), xp));
+    }
+
+    /** End of the player's tick: each remembered use counts once if the player now has fewer of that item. */
+    private static void checkUses(ServerPlayer player) {
+        List<Use> uses = USES.remove(player.getUUID());
+        if (uses == null) return;
+        for (Use use : uses)
+            if (player.getInventory().countItem(use.item()) < use.had()) give(player, use.xp().aptitude(), use.xp().xp());
     }
 
     // ---------------------------------------------------------------- levels spent
@@ -584,6 +648,7 @@ public final class HandlerLearnByDoing {
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
+        if (!USES.isEmpty()) checkUses(player);   // items used up by this tick's right-clicks
         Vec3 pos = player.position();
         Vec3 last = LAST_POS.put(player.getUUID(), pos);
         if (!enabled() || last == null || player.isPassenger()) return;
@@ -633,5 +698,6 @@ public final class HandlerLearnByDoing {
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         LAST_POS.remove(event.getEntity().getUUID());
         DIRTY.remove(event.getEntity().getUUID());
+        USES.remove(event.getEntity().getUUID());
     }
 }
