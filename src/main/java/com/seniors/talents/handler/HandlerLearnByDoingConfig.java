@@ -7,7 +7,12 @@ import com.seniors.talents.config.Configuration;
 import dev.isxander.yacl3.config.v2.api.ConfigClassHandler;
 import dev.isxander.yacl3.config.v2.api.SerialEntry;
 import dev.isxander.yacl3.config.v2.api.serializer.GsonConfigSerializerBuilder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -108,8 +113,25 @@ public class HandlerLearnByDoingConfig {
     // ------------------------------------------------------------ late game: scaled by Talents item locks
     // "lock level" = the highest aptitude level an item needs in talents.lockItems.json5 (0 if it isn't locked)
 
-    @SerialEntry(comment = "Mining XP per lock level of an ore broken without silk touch (iron ore locked at mining 4 = 4 x this). Ores that drop themselves give nothing extra, so they can't be placed and mined again.")
-    public double oreLockMining = 0.5;
+    @SerialEntry(comment = "Mining XP for an ore broken without silk touch: this x (the ore's lock level ^ oreLockPower). With 0.15 and 2: iron ore (lock 4) 2.4, diamond ore (lock 8) 9.6. Ores that drop themselves give nothing extra, so they can't be placed and mined again.")
+    public double oreLockMining = 0.15;
+    @SerialEntry(comment = "Power the ore's lock level is raised to (1 = straight line, 2 = late ores worth much more than early ones).")
+    public double oreLockPower = 2.0;
+
+    @SerialEntry(comment = "Items that give XP when a right-click uses one up (chest/crate upgrades, socketing a gem...), as \"item_id=aptitude:xp\" or \"#tag=aptitude:xp\" (first match wins). Counted only if the item in that hand was used up by the end of the tick.")
+    public List<String> useItems = Arrays.asList(
+            "ironchest:wood_to_copper_chest_upgrade=building:2", "ironchest:wood_to_iron_chest_upgrade=building:5",
+            "ironchest:copper_to_iron_chest_upgrade=building:4", "ironchest:iron_to_gold_chest_upgrade=building:6",
+            "ironchest:gold_to_diamond_chest_upgrade=building:10", "ironchest:diamond_to_crystal_chest_upgrade=building:15",
+            "ironchest:diamond_to_obsidian_chest_upgrade=building:15", "#forge:gems=building:5");
+
+    @SerialEntry(comment = "Farming XP per point of hunger a food restores, for food taken out of a farming station (cooking pot) or crafted.")
+    public double cookFoodFarming = 0.4;
+
+    @SerialEntry(comment = "Ice and Fire: farming XP when a dragon you own grows into a stage, by stage (1 to 5). Stage 1 (hatching) counts as taming.")
+    public List<Double> dragonStageFarming = Arrays.asList(0.0, 25.0, 50.0, 100.0, 200.0);
+    @SerialEntry(comment = "Lycanites Mobs: farming XP per level a pet you own reaches (level 10 -> 10). Minions and temporary summons don't count.")
+    public double petLevelFarming = 1.0;
 
     @SerialEntry(comment = "Building XP per lock level a craft or workstation adds: the output's lock level minus the highest lock among its ingredients. Only for unstackable outputs (gear), so dyeing, repairing or re-crafting a locked item gives nothing.")
     public double craftLockBuilding = 1.0;
@@ -272,6 +294,44 @@ public class HandlerLearnByDoingConfig {
         for (Map.Entry<Pattern, Double> tier : parsedTiers)
             if (tier.getKey().matcher(tableId).matches()) return tier.getValue();
         return 1.0;
+    }
+
+    // parsed useItems: item id or tag -> (aptitude, xp), in config order
+    public record UseXp(String aptitude, double xp) {}
+    private transient List<String> parsedUseFrom;
+    private transient Map<String, UseXp> parsedUseItems;
+    private transient List<Map.Entry<TagKey<Item>, UseXp>> parsedUseTags;
+
+    /** The useItems entry for this stack (exact id first, then tags in config order), or null. */
+    public UseXp useXp(ItemStack stack) {
+        if (stack.isEmpty()) return null;
+        if (parsedUseFrom != useItems) {
+            Map<String, UseXp> items = new HashMap<>();
+            List<Map.Entry<TagKey<Item>, UseXp>> tags = new ArrayList<>();
+            for (String entry : useItems) {
+                int eq = entry.lastIndexOf('=');
+                int colon = eq < 0 ? -1 : entry.indexOf(':', eq);
+                if (eq <= 0 || colon < 0) continue;
+                String key = entry.substring(0, eq).trim();
+                try {
+                    UseXp value = new UseXp(entry.substring(eq + 1, colon).trim(), Double.parseDouble(entry.substring(colon + 1).trim()));
+                    if (key.startsWith("#")) {
+                        ResourceLocation tag = ResourceLocation.tryParse(key.substring(1));
+                        if (tag != null) tags.add(Map.entry(TagKey.create(Registries.ITEM, tag), value));
+                    } else items.put(key, value);
+                } catch (NumberFormatException e) {
+                    Talents.getLOGGER().warn("Bad learn-by-doing use item entry \"{}\", skipping it", entry);
+                }
+            }
+            parsedUseItems = items;
+            parsedUseTags = tags;
+            parsedUseFrom = useItems;
+        }
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        UseXp exact = id == null ? null : parsedUseItems.get(id.toString());
+        if (exact != null) return exact;
+        for (Map.Entry<TagKey<Item>, UseXp> tag : parsedUseTags) if (stack.is(tag.getKey())) return tag.getValue();
+        return null;
     }
 
     /** Value from a per-tier list (index clamped to the list; 0 if the list is empty). */
