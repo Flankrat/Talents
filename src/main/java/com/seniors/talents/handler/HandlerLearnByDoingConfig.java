@@ -193,10 +193,19 @@ public class HandlerLearnByDoingConfig {
 
     @SerialEntry(comment = "Blocks a player places are remembered (saved with the chunk). Breaking one gives no mining/gathering XP (crops still count), and placing a block where a placed block was broken less than this many ticks ago gives no building XP. Stops place-and-break loops.")
     public int placedBlockCooldownTicks = 12000;
-    @SerialEntry(comment = "Sprint, jump and flight XP is collected over this many ticks and only paid if the player ended up at least movementMinNetTravel blocks (horizontally) from where the window started. Running in circles or jumping in place pays nothing.")
-    public int movementWindowTicks = 600;
-    @SerialEntry(comment = "Blocks of net travel needed in a movement window for its XP to count.")
-    public double movementMinNetTravel = 24.0;
+    @SerialEntry(comment = "Kill XP is full once players (and their pets) took at least this share of the mob's max health off it, and less below that, so a mob farm that drops mobs to 1 health for a player to finish pays almost nothing. Fire, poison and the like don't count as the player's. 0 turns it off.")
+    public double killPlayerDamageShare = 0.5;
+    @SerialEntry(comment = "Kill and hit XP from mobs a spawner made is multiplied by this (spawner farms). 1 = no change.")
+    public double spawnerMobFactor = 0.25;
+
+    @SerialEntry(comment = "Diminishing returns: XP from one source (e.g. breaking blocks, fishing, sprinting) beyond this many of the aptitude's current level cost within about an hour pays only repeatOverCapFactor. Stops any one AFK farm from carrying a player. 0 turns it off.")
+    public double repeatHourlyCap = 1.0;
+    @SerialEntry(comment = "Share of the XP a source still pays once it's over repeatHourlyCap.")
+    public double repeatOverCapFactor = 0.25;
+    @SerialEntry(comment = "Sources that are never capped by repeatHourlyCap, as \"Class.method\" or \"Class\" (as /talents_lbd stats names them): one-off rewards that can't be farmed.")
+    public List<String> repeatExempt = new ArrayList<>(List.of(
+            "LearnByDoingLoot", "LearnByDoingTaming", "LearnByDoingGrowth", "RelicsLearnByDoing",
+            "WizardryLearnByDoing.onDiscover", "WizardryLearnByDoing.onPlayerTick"));
 
     @SerialEntry(comment = "Attack XP per point of health a player's melee hit takes off a mob (overkill doesn't count), so everyone in a fight earns, not just the killing blow. Same guards as ranged hits.")
     public double meleeHitAttack = 0.1;
@@ -206,9 +215,11 @@ public class HandlerLearnByDoingConfig {
     public double chestShareRadius = 32.0;
     @SerialEntry(comment = "Loot chests: share of the chest's XP the other nearby players get (the opener gets all of it).")
     public double chestShareFraction = 0.5;
+    @SerialEntry(comment = "Loot chests: only players who moved or hit something within this many ticks get a share (no XP for standing AFK next to someone looting).")
+    public int chestShareActiveTicks = 1200;
 
     @SerialEntry(comment = "Show players an action-bar line with their aptitude XP gains (\"+9.6 Mining\"). Each player can switch it with /talents_lbd popups.")
-    public boolean gainPopupsByDefault = true;
+    public boolean gainPopupsByDefault = false;
     @SerialEntry(comment = "Smallest total gain (per aptitude, over a second) shown in the action bar.")
     public double gainPopupMin = 0.5;
 

@@ -19,7 +19,7 @@ import java.util.List;
  * <p>
  * Worth: chestStackGathering per stack plus chestLockGathering per lock level of each item, times the table's tier
  * from chestTiers (the pack lists its rare and epic dungeon chests there). The opener gets all of it; other players
- * within chestShareRadius get chestShareFraction of it.
+ * within chestShareRadius who moved or fought within chestShareActiveTicks get chestShareFraction of it.
  */
 public final class LearnByDoingLoot {
 
@@ -37,7 +37,8 @@ public final class LearnByDoingLoot {
         if (rates.chestShareFraction <= 0) return;
         double radius = rates.chestShareRadius;
         for (ServerPlayer other : player.serverLevel().players())
-            if (other != player && !other.isSpectator() && other.distanceToSqr(player) <= radius * radius)
+            if (other != player && !other.isSpectator() && other.distanceToSqr(player) <= radius * radius
+                    && HandlerLearnByDoing.recentlyActive(other))   // standing AFK next to a looter earns nothing
                 HandlerLearnByDoing.give(other, HandlerLearnByDoing.GATHERING, worth * rates.chestShareFraction);
     }
 

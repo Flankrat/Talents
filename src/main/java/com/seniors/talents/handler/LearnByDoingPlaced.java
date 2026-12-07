@@ -10,11 +10,18 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.piston.PistonStructureResolver;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.ChunkEvent;
+import net.minecraftforge.event.level.PistonEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,7 +31,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * Breaking a block a player placed pays no mining or gathering (crops still pay farming: replanting is real farming),
  * and placing a block where a placed block was broken within placedBlockCooldownTicks pays no building. Without this a
- * player could stand still placing and breaking one log for building and gathering XP forever.
+ * player could stand still placing and breaking one log for building and gathering XP forever. Blocks fluids make
+ * (stone and basalt generators) count as placed too, and the marks move with blocks pistons push or pull.
  * <p>
  * Positions are kept per chunk and saved in the chunk's own data (key "talents:placed"), so they survive restarts and
  * cost nothing for chunks that aren't loaded. Recent breaks only live in memory: losing them on a restart just means
@@ -56,8 +64,7 @@ public final class LearnByDoingPlaced {
      * placedBlockCooldownTicks (no building XP for putting it back).
      */
     public static boolean placed(Level level, BlockPos pos) {
-        LongOpenHashSet set = chunks(level).computeIfAbsent(chunkKey(pos), k -> new LongOpenHashSet());
-        synchronized (set) { set.add(pos.asLong()); }
+        mark(level, pos);
         Long2LongOpenHashMap broken = BROKEN.get(level.dimension());
         if (broken == null) return true;
         synchronized (broken) {
@@ -68,15 +75,50 @@ public final class LearnByDoingPlaced {
 
     /** A block here was broken: forgets it and returns whether a player had placed it. */
     public static boolean broken(Level level, BlockPos pos) {
-        LongOpenHashSet set = chunks(level).get(chunkKey(pos));
-        boolean was;
-        if (set == null) return false;
-        synchronized (set) { was = set.remove(pos.asLong()); }
+        boolean was = unmark(level, pos);
         if (was) {
             Long2LongOpenHashMap broken = BROKEN.computeIfAbsent(level.dimension(), k -> new Long2LongOpenHashMap());
             synchronized (broken) { broken.put(pos.asLong(), level.getGameTime()); }
         }
         return was;
+    }
+
+    private static void mark(Level level, BlockPos pos) {
+        LongOpenHashSet set = chunks(level).computeIfAbsent(chunkKey(pos), k -> new LongOpenHashSet());
+        synchronized (set) { set.add(pos.asLong()); }
+    }
+
+    private static boolean unmark(Level level, BlockPos pos) {
+        LongOpenHashSet set = chunks(level).get(chunkKey(pos));
+        if (set == null) return false;
+        synchronized (set) { return set.remove(pos.asLong()); }
+    }
+
+    /**
+     * A fluid made a block (lava meeting water: stone, cobblestone, obsidian; lava on soul soil by blue ice: basalt):
+     * treated as placed, so stone and basalt generators can't be mined for endless mining XP.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onFluidPlace(BlockEvent.FluidPlaceBlockEvent event) {
+        if (!event.isCanceled() && level(event.getLevel()) instanceof ServerLevel level) mark(level, event.getPos());
+    }
+
+    /**
+     * A piston is about to move blocks: placed marks move with their blocks (else pushing generator stone out of the
+     * way, as most generators do, would make it "natural"), and blocks it breaks are forgotten. Pistons only move
+     * anything when extending, or retracting a sticky piston.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPiston(PistonEvent.Pre event) {
+        if (event.isCanceled() || !(level(event.getLevel()) instanceof ServerLevel level)) return;
+        boolean extend = event.getPistonMoveType().isExtend;
+        if (!extend && !event.getState().is(Blocks.STICKY_PISTON)) return;
+        PistonStructureResolver structure = event.getStructureHelper();
+        if (structure == null || !structure.resolve()) return;   // the piston won't move anything
+        for (BlockPos pos : structure.getToDestroy()) unmark(level, pos);
+        List<BlockPos> moved = new ArrayList<>();
+        for (BlockPos pos : structure.getToPush()) if (unmark(level, pos)) moved.add(pos);
+        for (BlockPos pos : moved) mark(level, pos.relative(structure.getPushDirection()));
     }
 
     /** Whether a player placed the block here (for the GameTest). */
