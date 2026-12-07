@@ -198,15 +198,6 @@ public class HandlerLearnByDoingConfig {
     @SerialEntry(comment = "Kill and hit XP from mobs a spawner made is multiplied by this (spawner farms). 1 = no change.")
     public double spawnerMobFactor = 0.25;
 
-    @SerialEntry(comment = "Diminishing returns: XP from one source (e.g. breaking blocks, fishing, sprinting) beyond this many of the aptitude's current level cost within about an hour pays only repeatOverCapFactor. Stops any one AFK farm from carrying a player. 0 turns it off.")
-    public double repeatHourlyCap = 1.0;
-    @SerialEntry(comment = "Share of the XP a source still pays once it's over repeatHourlyCap.")
-    public double repeatOverCapFactor = 0.25;
-    @SerialEntry(comment = "Sources that are never capped by repeatHourlyCap, as \"Class.method\" or \"Class\" (as /talents_lbd stats names them): one-off rewards that can't be farmed.")
-    public List<String> repeatExempt = new ArrayList<>(List.of(
-            "LearnByDoingLoot", "LearnByDoingTaming", "LearnByDoingGrowth", "RelicsLearnByDoing",
-            "WizardryLearnByDoing.onDiscover", "WizardryLearnByDoing.onPlayerTick"));
-
     @SerialEntry(comment = "Attack XP per point of health a player's melee hit takes off a mob (overkill doesn't count), so everyone in a fight earns, not just the killing blow. Same guards as ranged hits.")
     public double meleeHitAttack = 0.1;
     @SerialEntry(comment = "Melee hits: a mob only counts up to this many times its max health in total.")
