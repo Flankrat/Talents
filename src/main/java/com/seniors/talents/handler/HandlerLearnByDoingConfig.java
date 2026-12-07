@@ -9,10 +9,14 @@ import dev.isxander.yacl3.config.v2.api.SerialEntry;
 import dev.isxander.yacl3.config.v2.api.serializer.GsonConfigSerializerBuilder;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * Rates for learn-by-doing aptitude XP (only used when learnByDoing is on in talents.common.json5).
@@ -86,13 +90,14 @@ public class HandlerLearnByDoingConfig {
     // crafting and workstations
     @SerialEntry(comment = "Building XP per craft in a crafting table or the inventory grid (shift-click counts each craft).")
     public double craftBuilding = 0.25;
-    @SerialEntry(comment = "Building XP for each use of a workstation (taking its output), as \"menu_type_id=xp\". Menus not listed give nothing.")
+    @SerialEntry(comment = "XP for each use of a workstation (taking its output), as \"menu_type_id=xp\" (building) or \"menu_type_id=aptitude:xp\". Menus not listed give nothing.")
     public List<String> stations = Arrays.asList(
             "minecraft:anvil=1.0", "minecraft:smithing=2.0", "minecraft:grindstone=0.5", "minecraft:stonecutter=0.25",
             "minecraft:loom=0.5", "minecraft:cartography_table=0.5",
             "lycanitesmobs:equipment_forge=2.0", "lycanitesmobs:equipment_station=1.0", "lycanitesmobs:equipment_infuser=1.0",
             "lycanitesmobs:summoning_pedestal=1.0", "quality_forked:reforging_station=1.0",
-            "forgottenitems:rune_reader=1.0", "forgottenitems:advanced_rune_reader=2.0");
+            "forgottenitems:rune_reader=1.0", "forgottenitems:advanced_rune_reader=2.0",
+            "farmersdelight:cooking_pot=farming:1.0");
 
     // movement
     @SerialEntry(comment = "Agility XP per block sprinted on the ground.")
@@ -100,26 +105,194 @@ public class HandlerLearnByDoingConfig {
     @SerialEntry(comment = "Agility XP per jump.")
     public double jumpAgility = 0.02;
 
-    // parsed copy of the stations list, rebuilt when the list object changes (config reload)
-    private transient Map<String, Double> parsedStations;
-    private transient List<String> parsedFrom;
+    // ------------------------------------------------------------ late game: scaled by Talents item locks
+    // "lock level" = the highest aptitude level an item needs in talents.lockItems.json5 (0 if it isn't locked)
 
-    /** Building XP for one use of the station with this menu type id, or 0 if it isn't listed. */
+    @SerialEntry(comment = "Mining XP per lock level of an ore broken without silk touch (iron ore locked at mining 4 = 4 x this). Ores that drop themselves give nothing extra, so they can't be placed and mined again.")
+    public double oreLockMining = 0.5;
+
+    @SerialEntry(comment = "Building XP per lock level a craft or workstation adds: the output's lock level minus the highest lock among its ingredients. Only for unstackable outputs (gear), so dyeing, repairing or re-crafting a locked item gives nothing.")
+    public double craftLockBuilding = 1.0;
+
+    // loot chests (gathering), on the first time a chest's loot is rolled for a player
+    @SerialEntry(comment = "Gathering XP per stack in a loot chest, the first time it's opened (its loot is rolled then, once).")
+    public double chestStackGathering = 1.0;
+    @SerialEntry(comment = "Extra gathering XP per lock level of each item in a loot chest.")
+    public double chestLockGathering = 0.5;
+    @SerialEntry(comment = "Multiplier for loot tables, as \"table_id=multiplier\" or \"/regex/=multiplier\" (first match wins). Tables not listed use 1.")
+    public List<String> chestTiers = Arrays.asList("/.*:chests/.*boss.*/=3.0", "/.*:chests/.*treasure.*/=2.0");
+
+    // fishing by what was caught (replaces vanilla's 1-6 roll; times fishingGathering)
+    @SerialEntry(comment = "Fishing: XP for junk (anything that isn't a fish or treasure), times fishingGathering.")
+    public double fishingJunk = 1.0;
+    @SerialEntry(comment = "Fishing: XP for a fish (minecraft:fishes), times fishingGathering.")
+    public double fishingFish = 3.0;
+    @SerialEntry(comment = "Fishing: XP for treasure (enchanted, unstackable, locked or above common rarity), times fishingGathering. Its lock level x chestLockGathering is added on top.")
+    public double fishingTreasure = 10.0;
+
+    // taming and breeding (farming), scaled by the animal's max health
+    @SerialEntry(comment = "Farming XP per point of max health of an animal you tame (first time only; wolves, horses, Lycanites pets, hatched dragons...).")
+    public double tameHealthFarming = 0.5;
+    @SerialEntry(comment = "Most farming XP one tame can give.")
+    public double tameMaxFarming = 100.0;
+    @SerialEntry(comment = "Fixed farming XP for taming these, as \"entity_type_id=xp\" (instead of the health formula).")
+    public List<String> tameOverrides = Arrays.asList(
+            "iceandfire:fire_dragon=60", "iceandfire:ice_dragon=60", "iceandfire:lightning_dragon=60");
+    @SerialEntry(comment = "Extra farming XP per point of a parent's max health when breeding.")
+    public double breedHealthFarming = 0.1;
+
+    // ranged hits (agility)
+    @SerialEntry(comment = "Agility XP per point of health a projectile you shot takes off a mob (overkill doesn't count). Spells don't count: they train magic.")
+    public double rangedHitAgility = 0.1;
+    @SerialEntry(comment = "Ranged hits: distance (blocks) where the distance bonus starts.")
+    public double rangedBonusFrom = 8.0;
+    @SerialEntry(comment = "Ranged hits: distance (blocks) where the distance bonus is full.")
+    public double rangedBonusTo = 40.0;
+    @SerialEntry(comment = "Ranged hits: multiplier at full distance (1 = no distance bonus).")
+    public double rangedBonusMax = 2.5;
+    @SerialEntry(comment = "Ranged hits: a mob only counts up to this many times its max health in total (stops farming a mob that heals).")
+    public double rangedHitTargetCap = 2.0;
+    @SerialEntry(comment = "Ranged hits: passive mobs (animals) only count with at least this much max health, so farmed animals give nothing but big ones (dragons) still do.")
+    public double rangedHitPassiveMinHealth = 40.0;
+
+    // flight (agility), per block flown horizontally
+    @SerialEntry(comment = "Agility XP per block flown with an elytra (or anything that glides like one).")
+    public double elytraAgility = 0.02;
+    @SerialEntry(comment = "Agility XP per block of survival creative-style flight, by the curio worn, as \"item_id=xp\". The first listed curio worn is used.")
+    public List<String> flightCurios = Arrays.asList(
+            "xat:dragon_ring=0.02", "xat:dragon_ring_fire=0.02", "xat:dragon_ring_ice=0.02", "xat:dragon_ring_lightning=0.02",
+            "xat:fairy_ring=0.01");
+    @SerialEntry(comment = "Agility XP per block of survival creative-style flight from anything else (no listed curio worn).")
+    public double otherFlightAgility = 0.01;
+    @SerialEntry(comment = "Flight: most blocks counted per tick (anything faster, like rockets, counts as this).")
+    public double flightMaxPerTick = 3.0;
+
+    // magic: Electroblob's Wizardry and Tarnished Relics
+    @SerialEntry(comment = "Electroblob's Wizardry: magic XP for discovering a spell, by tier (novice, apprentice, advanced, master). Commands don't count.")
+    public List<Double> spellDiscoveryMagic = Arrays.asList(2.0, 6.0, 15.0, 40.0);
+    @SerialEntry(comment = "Electroblob's Wizardry: magic XP for using up an arcane tome at the arcane workbench, by the tier it unlocks (novice, apprentice, advanced, master).")
+    public List<Double> arcaneTomeMagic = Arrays.asList(0.0, 15.0, 35.0, 80.0);
+    @SerialEntry(comment = "Electroblob's Wizardry: magic XP for any other wand upgrade used up at the arcane workbench.")
+    public double wandUpgradeMagic = 10.0;
+    @SerialEntry(comment = "Tarnished Relics: magic XP for having a smith identify a relic, by the smith level it needs (1 to 5).")
+    public List<Double> relicIdentifyMagic = Arrays.asList(2.0, 5.0, 10.0, 20.0, 40.0);
+
+    // parsed copies of the "id=value" lists, rebuilt when the list object changes (config reload)
+    private transient Map<String, Double> parsedStations;
+    private transient Map<String, String> parsedStationAptitudes;
+    private transient List<String> parsedFrom;
+    private transient Map<String, Double> parsedTame, parsedFlight;
+    private transient List<String> parsedTameFrom, parsedFlightFrom, parsedTiersFrom;
+    private transient List<Map.Entry<Pattern, Double>> parsedTiers;
+
+    /**
+     * XP for one use of the station with this menu type id, or 0 if it isn't listed. An entry is
+     * "menu_type_id=xp" (building) or "menu_type_id=aptitude:xp" (another aptitude, e.g. farming for a cooking pot).
+     */
     public double stationXp(String menuTypeId) {
-        if (parsedFrom != stations) {
-            Map<String, Double> map = new HashMap<>();
-            for (String entry : stations) {
+        parseStations();
+        return parsedStations.getOrDefault(menuTypeId, 0.0);
+    }
+
+    /** Which aptitude a station trains (building unless its entry names another). */
+    public String stationAptitude(String menuTypeId) {
+        parseStations();
+        return parsedStationAptitudes.getOrDefault(menuTypeId, "building");
+    }
+
+    private void parseStations() {
+        if (parsedFrom == stations) return;
+        Map<String, Double> xp = new HashMap<>();
+        Map<String, String> aptitudes = new HashMap<>();
+        for (String entry : stations) {
+            int eq = entry.lastIndexOf('=');
+            if (eq <= 0) continue;
+            String id = entry.substring(0, eq).trim(), value = entry.substring(eq + 1).trim();
+            int colon = value.indexOf(':');
+            try {
+                xp.put(id, Double.parseDouble(colon < 0 ? value : value.substring(colon + 1).trim()));
+                if (colon > 0) aptitudes.put(id, value.substring(0, colon).trim());
+            } catch (NumberFormatException e) {
+                Talents.getLOGGER().warn("Bad learn-by-doing station entry \"{}\", skipping it", entry);
+            }
+        }
+        parsedStations = xp;
+        parsedStationAptitudes = aptitudes;
+        parsedFrom = stations;
+    }
+
+    /** Fixed taming XP for this entity type id, or null to use the health formula. */
+    public Double tameOverride(String entityTypeId) {
+        if (parsedTameFrom != tameOverrides) {
+            parsedTame = parseIdValues(tameOverrides, "tame override");
+            parsedTameFrom = tameOverrides;
+        }
+        return parsedTame.get(entityTypeId);
+    }
+
+    /** Agility XP per block of flight while this curio is worn, or null if it isn't listed. */
+    public Double flightCurioXp(String itemId) {
+        parseFlight();
+        return parsedFlight.get(itemId);
+    }
+
+    /** The curio ids in flightCurios, in config order. */
+    public java.util.Set<String> flightCurioIds() {
+        parseFlight();
+        return parsedFlight.keySet();
+    }
+
+    private void parseFlight() {
+        if (parsedFlightFrom == flightCurios) return;
+        parsedFlight = parseIdValues(flightCurios, "flight curio");
+        parsedFlightFrom = flightCurios;
+    }
+
+    /** Multiplier for a loot table's chest XP: the first chestTiers entry that matches, else 1. */
+    public double chestTier(String tableId) {
+        if (parsedTiersFrom != chestTiers) {
+            List<Map.Entry<Pattern, Double>> list = new ArrayList<>();
+            for (String entry : chestTiers) {
                 int eq = entry.lastIndexOf('=');
                 if (eq <= 0) continue;
+                String key = entry.substring(0, eq).trim();
                 try {
-                    map.put(entry.substring(0, eq).trim(), Double.parseDouble(entry.substring(eq + 1).trim()));
-                } catch (NumberFormatException e) {
-                    Talents.getLOGGER().warn("Bad learn-by-doing station entry \"{}\", skipping it", entry);
+                    double value = Double.parseDouble(entry.substring(eq + 1).trim());
+                    // "/regex/" is a pattern; anything else must match the table id exactly
+                    Pattern pattern = key.length() > 1 && key.startsWith("/") && key.endsWith("/")
+                            ? Pattern.compile(key.substring(1, key.length() - 1)) : Pattern.compile(Pattern.quote(key));
+                    list.add(Map.entry(pattern, value));
+                } catch (NumberFormatException | PatternSyntaxException e) {
+                    Talents.getLOGGER().warn("Bad learn-by-doing chest tier entry \"{}\", skipping it", entry);
                 }
             }
-            parsedStations = map;
-            parsedFrom = stations;
+            parsedTiers = list;
+            parsedTiersFrom = chestTiers;
         }
-        return parsedStations.getOrDefault(menuTypeId, 0.0);
+        for (Map.Entry<Pattern, Double> tier : parsedTiers)
+            if (tier.getKey().matcher(tableId).matches()) return tier.getValue();
+        return 1.0;
+    }
+
+    /** Value from a per-tier list (index clamped to the list; 0 if the list is empty). */
+    public static double byTier(List<Double> values, int tier) {
+        if (values == null || values.isEmpty()) return 0;
+        Double value = values.get(Math.max(0, Math.min(values.size() - 1, tier)));
+        return value == null ? 0 : value;
+    }
+
+    // "id=number" entries -> map, keeping config order; bad entries are logged and skipped
+    private static Map<String, Double> parseIdValues(List<String> entries, String what) {
+        Map<String, Double> map = new LinkedHashMap<>();
+        for (String entry : entries) {
+            int eq = entry.lastIndexOf('=');
+            if (eq <= 0) continue;
+            try {
+                map.put(entry.substring(0, eq).trim(), Double.parseDouble(entry.substring(eq + 1).trim()));
+            } catch (NumberFormatException e) {
+                Talents.getLOGGER().warn("Bad learn-by-doing {} entry \"{}\", skipping it", what, entry);
+            }
+        }
+        return map;
     }
 }

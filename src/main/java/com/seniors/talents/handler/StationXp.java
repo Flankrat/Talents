@@ -25,6 +25,9 @@ public final class StationXp {
     private static Slot watched;
     private static ItemStack stackBefore = ItemStack.EMPTY;
     private static int countBefore;
+    // highest lock level among the station's input slots before the click, and the lock XP the output adds
+    private static int inputLock;
+    private static double lockBonus;
 
     private StationXp() {}
 
@@ -39,6 +42,14 @@ public final class StationXp {
         watched = slot;
         stackBefore = stack;
         countBefore = stack.getCount();
+        // highest lock among the station's other (input) slots, for the lock bonus (see HandlerLearnByDoing.lockBonus)
+        inputLock = 0;
+        for (Slot other : menu.slots) {
+            if (other != slot && !(other.container instanceof Inventory))
+                inputLock = Math.max(inputLock, HandlerLearnByDoing.lockLevel(other.getItem()));
+        }
+        // worked out now: once taken, the output stack may be empty (and an empty stack's item is air)
+        lockBonus = HandlerLearnByDoing.lockBonus(stack, inputLock);
     }
 
     /**
@@ -52,19 +63,30 @@ public final class StationXp {
         stackBefore = ItemStack.EMPTY;
         if (slot == null || !(player instanceof ServerPlayer serverPlayer)) return;
         ItemStack now = slot.getItem();
-        if (now != before || now.getCount() < countBefore)
-            HandlerLearnByDoing.give(serverPlayer, HandlerLearnByDoing.BUILDING, stationXp(menu));
+        if (now != before || now.getCount() < countBefore) {
+            String id = menuId(menu);
+            HandlerLearnByDoingConfig rates = HandlerLearnByDoingConfig.HANDLER.instance();
+            // the station's own XP, plus the lock levels the output gained over its inputs (smithing a netherite sword)
+            HandlerLearnByDoing.give(serverPlayer, rates.stationAptitude(id),
+                    rates.stationXp(id) + lockBonus);
+        }
     }
 
-    /** Building XP for one use of this menu's station, or 0 if it isn't a listed station. */
+    /** XP for one use of this menu's station, or 0 if it isn't a listed station. */
     private static double stationXp(AbstractContainerMenu menu) {
+        String id = menuId(menu);
+        return id == null ? 0 : HandlerLearnByDoingConfig.HANDLER.instance().stationXp(id);
+    }
+
+    /** The menu type id ("minecraft:smithing"), or null for the player inventory / unregistered menus. */
+    private static String menuId(AbstractContainerMenu menu) {
         MenuType<?> type;
         try {
             type = menu.getType();
         } catch (UnsupportedOperationException e) {   // the player inventory has no menu type
-            return 0;
+            return null;
         }
         ResourceLocation id = ForgeRegistries.MENU_TYPES.getKey(type);
-        return id == null ? 0 : HandlerLearnByDoingConfig.HANDLER.instance().stationXp(id.toString());
+        return id == null ? null : id.toString();
     }
 }

@@ -40,7 +40,7 @@ public class AptitudeLevelUpSP {
                 Aptitude aptitudePlayer = RegistryAptitudes.getAptitude(this.aptitude);
                 int aptitudeLevel = capability.getAptitudeLevel(aptitudePlayer);
                 // with learn by doing, levels above learnByDoingMaxBoughtLevel only come from what the player does
-                if (!HandlerLearnByDoing.canBuyLevel(aptitudeLevel)) return;
+                if (!HandlerLearnByDoing.canBuyLevel(player, aptitudeLevel)) return;   // creative can always buy
 
                 boolean canLevelUpAptitude = (player.isCreative()
                         || AptitudeLevelUpSP.requiredPoints(aptitudeLevel) <= player.totalExperience

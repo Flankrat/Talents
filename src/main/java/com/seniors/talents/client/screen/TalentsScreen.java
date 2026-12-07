@@ -299,7 +299,7 @@ public class TalentsScreen extends Screen {
         // with learn by doing the button also shows the aptitude's XP progress, and it only buys levels up to
         // learnByDoingMaxBoughtLevel (above that, levels only come from doing)
         boolean learnByDoing = HandlerLearnByDoing.enabled();
-        boolean buyable = HandlerLearnByDoing.canBuyLevel(aptitudeLevel);
+        boolean buyable = HandlerLearnByDoing.canBuyLevel(client.player, aptitudeLevel);   // creative can always buy
         boolean canLevelUpAptitude = buyable && (client.player.isCreative()
                 || Utils.getExperienceForLevel(AptitudeLevelUpSP.requiredExperienceLevels(aptitudeLevel)) <= Utils.getPlayerXP(client.player)
                 || AptitudeLevelUpSP.requiredExperienceLevels(aptitudeLevel) <= client.player.experienceLevel);
