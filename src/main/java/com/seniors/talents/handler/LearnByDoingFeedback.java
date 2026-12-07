@@ -21,8 +21,10 @@ import java.util.UUID;
 /**
  * Learn by doing feedback, fed by every XP gain ({@link HandlerLearnByDoing#give}):
  * <ul>
+ *   <li>Diminishing returns per source ({@link #diminished}), so no single repeated action (an AFK farm) carries a
+ *       player.</li>
  *   <li>Action-bar popups: gains are added up per aptitude and shown once a second ("+9.6 Mining  +2.0 Farming"), for
- *       totals of at least gainPopupMin. On by default (gainPopupsByDefault); each player switches it with
+ *       totals of at least gainPopupMin. Off by default (gainPopupsByDefault); each player switches it with
  *       /talents_lbd popups, kept in their persisted data so it survives death.</li>
  *   <li>Stats for balancing (/talents_lbd stats): each player's gains this session, by aptitude and source. The
  *       source is the method that called give() (e.g. HandlerLearnByDoing.onBreak, LearnByDoingLoot.chestOpened),
@@ -34,22 +36,57 @@ public final class LearnByDoingFeedback {
     private static final String POPUPS = "talents_lbd_popups";
     private static final StackWalker WALKER = StackWalker.getInstance();
     // frames that are part of giving XP, not where it came from
-    private static final Set<String> PLUMBING = Set.of("give", "gained", "giveMovement", "flushMovement", "moveXp");
+    private static final Set<String> PLUMBING = Set.of("give", "gained", "source");
+    // diminishing returns: recent XP decays with this time constant (ticks), so it reads as "about the last hour"
+    private static final double RECENT_TICKS = 72000;
 
     // player -> "aptitude <- source" -> total this session
     private static final Map<UUID, Map<String, Double>> STATS = new HashMap<>();
     // player -> aptitude -> gains not shown yet
     private static final Map<UUID, Map<String, Double>> POPUP = new HashMap<>();
+    // player -> "aptitude <- source" -> {recent XP (decaying), game time it was last updated}. Kept over logouts, so
+    // relogging doesn't reset it (a few entries per player, gone on restart)
+    private static final Map<UUID, Map<String, double[]>> RECENT = new HashMap<>();
 
     private LearnByDoingFeedback() {}
 
-    /** Called by give() for every real gain (after scale, not in creative). */
-    static void gained(ServerPlayer player, String aptitude, double amount) {
-        String source = WALKER.walk(frames -> frames
+    /** The handler that called give(), as "Class.method" (e.g. "HandlerLearnByDoing.onBreak"). */
+    static String source() {
+        return WALKER.walk(frames -> frames
                 .filter(f -> !f.getClassName().equals(LearnByDoingFeedback.class.getName()) && !PLUMBING.contains(f.getMethodName()))
                 .findFirst()
                 .map(f -> f.getClassName().substring(f.getClassName().lastIndexOf('.') + 1) + "." + f.getMethodName())
                 .orElse("?"));
+    }
+
+    /**
+     * Diminishing returns: what a gain is worth after this source's recent XP for this player. Recent XP decays over
+     * about an hour; the part of a gain that takes it past repeatHourlyCap x the aptitude's current level cost only
+     * pays repeatOverCapFactor. So any one repeated source can give roughly one level an hour at full rate (more at
+     * the reduced rate), while doing many different things is never slowed. Sources in repeatExempt pay in full.
+     */
+    static double diminished(ServerPlayer player, String aptitude, String source, double amount, int levelCost) {
+        HandlerLearnByDoingConfig rates = HandlerLearnByDoingConfig.HANDLER.instance();
+        if (rates.repeatHourlyCap <= 0 || exempt(source, rates)) return amount;
+        long now = player.level().getGameTime();
+        double[] recent = RECENT.computeIfAbsent(player.getUUID(), id -> new HashMap<>())
+                .computeIfAbsent(aptitude + " <- " + source, k -> new double[]{0, now});
+        recent[0] *= Math.exp(-Math.max(0, now - recent[1]) / RECENT_TICKS);
+        recent[1] = now;
+        double cap = rates.repeatHourlyCap * levelCost;
+        double full = Math.max(0, Math.min(amount, cap - recent[0]));   // the part still under the cap
+        recent[0] += amount;                                            // count all of it, so farming stays capped
+        return full + (amount - full) * rates.repeatOverCapFactor;
+    }
+
+    private static boolean exempt(String source, HandlerLearnByDoingConfig rates) {
+        for (String entry : rates.repeatExempt)
+            if (source.equals(entry) || source.startsWith(entry + ".")) return true;
+        return false;
+    }
+
+    /** Called by give() for every real gain (after scale and diminishing returns, not in creative). */
+    static void gained(ServerPlayer player, String aptitude, String source, double amount) {
         STATS.computeIfAbsent(player.getUUID(), id -> new TreeMap<>()).merge(aptitude + " <- " + source, amount, Double::sum);
         if (popupsOn(player)) POPUP.computeIfAbsent(player.getUUID(), id -> new TreeMap<>()).merge(aptitude, amount, Double::sum);
     }

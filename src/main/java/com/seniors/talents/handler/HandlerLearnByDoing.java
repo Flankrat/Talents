@@ -232,9 +232,12 @@ public final class HandlerLearnByDoing {
         HandlerCommonConfig common = HandlerCommonConfig.HANDLER.instance();
         int level = capability.getAptitudeLevel(aptitude);
         if (level >= common.aptitudeMaxLevel) return;
-        LearnByDoingFeedback.gained(player, aptitudeName, vanillaXp * rates().scale);   // popups and /talents_lbd stats
+        // where this XP came from (the calling handler), for diminishing returns, popups and /talents_lbd stats
+        String source = LearnByDoingFeedback.source();
+        double gain = LearnByDoingFeedback.diminished(player, aptitudeName, source, vanillaXp * rates().scale, doingPoints(level));
+        LearnByDoingFeedback.gained(player, aptitudeName, source, gain);
 
-        double xp = capability.getAptitudeXp(aptitude) + vanillaXp * rates().scale;
+        double xp = capability.getAptitudeXp(aptitude) + gain;
         boolean leveled = false;
         while (level < common.aptitudeMaxLevel) {
             int needed = doingPoints(level);
@@ -299,6 +302,7 @@ public final class HandlerLearnByDoing {
         HandlerLearnByDoingConfig rates = rates();
         double xp = event.getDroppedExperience();
         if (isInfernal(mob)) xp += rates.infernalBonusXp;
+        xp *= spawnerFactor(mob) * playerDamageFactor(mob);
         if (mob.getPersistentData().getBoolean(RANGED_KILL)) {
             give(player, AGILITY, xp * rates.rangedKillAgility);
             give(player, ATTACK, xp * rates.rangedKillAttack);
@@ -307,6 +311,16 @@ public final class HandlerLearnByDoing {
             give(player, ATTACK, xp * rates.meleeKillAttack);
             give(player, DEFENSE, xp * rates.meleeKillDefense);
         }
+    }
+
+    /**
+     * Kill XP share for how much of the mob players hurt themselves: 1 once they took killPlayerDamageShare of its max
+     * health, scaling down to 0 below that. A farm that drops mobs to 1 health for a player to finish pays ~nothing.
+     */
+    private static double playerDamageFactor(LivingEntity mob) {
+        double share = rates().killPlayerDamageShare;
+        if (share <= 0) return 1;
+        return Math.min(1, mob.getPersistentData().getDouble(PLAYER_DAMAGE) / (mob.getMaxHealth() * share));
     }
 
     // Infernal Mobs' "is this an elite" check, looked up once by reflection (null when Infernal Mobs isn't installed)
@@ -350,6 +364,28 @@ public final class HandlerLearnByDoing {
             rangedHit(attacker, event.getEntity(), amount);
         else if (source instanceof ServerPlayer attacker && event.getSource().getDirectEntity() == attacker)
             meleeHit(attacker, event.getEntity(), amount);
+        if (source instanceof ServerPlayer attacker) active(attacker);   // fighting isn't AFK
+        // health players (or their pets) took off a mob, for scaling its kill XP (killPlayerDamageShare)
+        Entity owner = source instanceof OwnableEntity pet ? pet.getOwner() : source;
+        if (owner instanceof ServerPlayer && !(event.getEntity() instanceof Player)) {
+            CompoundTag data = event.getEntity().getPersistentData();
+            data.putDouble(PLAYER_DAMAGE, data.getDouble(PLAYER_DAMAGE) + amount);
+        }
+    }
+
+    // persistent-data keys on a mob: health players took off it, and whether a spawner made it
+    private static final String PLAYER_DAMAGE = "talents_player_damage", FROM_SPAWNER = "talents_from_spawner";
+
+    /** Marks mobs a spawner made (vanilla and modded spawners spawn with the SPAWNER type). */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onFinalizeSpawn(net.minecraftforge.event.entity.living.MobSpawnEvent.FinalizeSpawn event) {
+        if (!event.isCanceled() && event.getSpawnType() == net.minecraft.world.entity.MobSpawnType.SPAWNER)
+            event.getEntity().getPersistentData().putBoolean(FROM_SPAWNER, true);
+    }
+
+    /** Multiplier for kill and hit XP from this mob: spawnerMobFactor for spawner mobs, else 1. */
+    private static double spawnerFactor(LivingEntity mob) {
+        return mob.getPersistentData().getBoolean(FROM_SPAWNER) ? rates().spawnerMobFactor : 1;
     }
 
     // persistent-data keys on a mob: health worth of ranged / melee hits already counted on it (for the target caps)
@@ -394,7 +430,7 @@ public final class HandlerLearnByDoing {
         double counts = Math.min(health, target.getMaxHealth() * cap - counted);
         if (counts <= 0) return 0;
         data.putDouble(key, counted + counts);
-        return counts;
+        return counts * spawnerFactor(target);
     }
 
     /**
@@ -677,53 +713,33 @@ public final class HandlerLearnByDoing {
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer player)) return;
         if (!USES.isEmpty()) checkUses(player);   // items used up by this tick's right-clicks
-        flushMovement(player, false);            // pay out the movement window once it's old enough
         Vec3 pos = player.position();
         Vec3 last = LAST_POS.put(player.getUUID(), pos);
-        if (!enabled() || last == null || player.isPassenger()) return;
+        if (last == null) return;
         double dx = pos.x - last.x, dz = pos.z - last.z;
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance <= 0) return;
+        active(player);                          // moved (walking, riding...): not AFK, for chest sharing
+        if (!enabled() || player.isPassenger()) return;
         if (player.isSprinting() && player.onGround()) {
-            if (distance < 2) moveXp(player, distance * rates().sprintAgility);
+            if (distance < 2) give(player, AGILITY, distance * rates().sprintAgility);
         } else if (distance < 10) {
             double perBlock = flightXpPerBlock(player);
-            if (perBlock > 0) moveXp(player, Math.min(distance, rates().flightMaxPerTick) * perBlock);
+            if (perBlock > 0) give(player, AGILITY, Math.min(distance, rates().flightMaxPerTick) * perBlock);
         }
     }
 
-    // ---------------------------------------------------------------- movement window (no XP for circles)
+    // player -> game time they last moved or hit something (players standing AFK get no share of others' chests)
+    private static final Map<UUID, Long> LAST_ACTIVE = new HashMap<>();
 
-    // player -> agility XP from sprinting, jumping and flying not paid yet, and where/when its window started
-    private record MoveWindow(double[] xp, Vec3 start, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, long startTick) {}
-    private static final Map<UUID, MoveWindow> MOVES = new HashMap<>();
-
-    /** Movement XP goes into the player's current window instead of straight to agility. */
-    private static void moveXp(ServerPlayer player, double xp) {
-        MoveWindow window = MOVES.computeIfAbsent(player.getUUID(), id -> newWindow(player));
-        window.xp()[0] += xp;
+    private static void active(ServerPlayer player) {
+        LAST_ACTIVE.put(player.getUUID(), player.level().getGameTime());
     }
 
-    private static MoveWindow newWindow(ServerPlayer player) {
-        return new MoveWindow(new double[1], player.position(), player.level().dimension(), player.level().getGameTime());
-    }
-
-    /**
-     * Closes the player's movement window if it's movementWindowTicks old (or {@code force}): its XP is paid only if
-     * the player ended up at least movementMinNetTravel blocks (horizontally) from where it started, in the same
-     * dimension. Running in circles, jumping in place or an autoclicker going back and forth pays nothing; real
-     * travel pays everything it collected. Public for the pack GameTest.
-     */
-    public static void flushMovement(ServerPlayer player, boolean force) {
-        MoveWindow window = MOVES.get(player.getUUID());
-        if (window == null) return;
-        if (!force && player.level().getGameTime() - window.startTick() < rates().movementWindowTicks) return;
-        MOVES.remove(player.getUUID());
-        Vec3 now = player.position();
-        double dx = now.x - window.start().x, dz = now.z - window.start().z;
-        boolean travelled = player.level().dimension() == window.dimension()
-                && Math.sqrt(dx * dx + dz * dz) >= rates().movementMinNetTravel;
-        if (travelled) give(player, AGILITY, window.xp()[0]);
+    /** Whether the player moved or hit something within chestShareActiveTicks. */
+    public static boolean recentlyActive(ServerPlayer player) {
+        Long at = LAST_ACTIVE.get(player.getUUID());
+        return at != null && player.level().getGameTime() - at <= rates().chestShareActiveTicks;
     }
 
     /**
@@ -753,7 +769,7 @@ public final class HandlerLearnByDoing {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onJump(LivingEvent.LivingJumpEvent event) {
         if (enabled() && event.getEntity() instanceof ServerPlayer player)
-            moveXp(player, rates().jumpAgility);   // counts only if the window shows real travel
+            give(player, AGILITY, rates().jumpAgility);
     }
 
     /** Drops per-player bookkeeping on logout (the XP itself is saved in the capability). */
@@ -762,6 +778,6 @@ public final class HandlerLearnByDoing {
         LAST_POS.remove(event.getEntity().getUUID());
         DIRTY.remove(event.getEntity().getUUID());
         USES.remove(event.getEntity().getUUID());
-        MOVES.remove(event.getEntity().getUUID());
+        LAST_ACTIVE.remove(event.getEntity().getUUID());
     }
 }
