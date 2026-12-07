@@ -53,6 +53,7 @@ public class TalentsClient {
 
             MinecraftForge.EVENT_BUS.register(new RegistryClientEvents());
             MinecraftForge.EVENT_BUS.register(new OverlayAptitudeGui());
+            MinecraftForge.EVENT_BUS.register(new com.seniors.talents.client.LearnByDoingTooltips());   // learn-by-doing XP in item tooltips
 
             if (L2TabsIntegration.isModLoaded()) {
                 event.enqueueWork(() -> {

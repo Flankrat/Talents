@@ -36,6 +36,8 @@ public class ServerNetworking {
         instance.registerMessage(packetId++, ToggleSkillSP.class, ToggleSkillSP::toBytes, ToggleSkillSP::new, ToggleSkillSP::handle);
         instance.registerMessage(packetId++, LedgeGrabPacket.class, LedgeGrabPacket::toBytes, LedgeGrabPacket::new, LedgeGrabPacket::handle);
         instance.registerMessage(packetId++, DodgePacket.class, DodgePacket::toBytes, DodgePacket::new, DodgePacket::handle);
+        // added last so the ids above don't change
+        instance.registerMessage(packetId++, LearnByDoingConfigSyncCP.class, LearnByDoingConfigSyncCP::toBytes, LearnByDoingConfigSyncCP::new, LearnByDoingConfigSyncCP::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
     public static void sendToServer(Object message) {
