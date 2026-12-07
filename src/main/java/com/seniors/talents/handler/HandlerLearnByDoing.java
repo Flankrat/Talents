@@ -232,10 +232,9 @@ public final class HandlerLearnByDoing {
         HandlerCommonConfig common = HandlerCommonConfig.HANDLER.instance();
         int level = capability.getAptitudeLevel(aptitude);
         if (level >= common.aptitudeMaxLevel) return;
-        // where this XP came from (the calling handler), for diminishing returns, popups and /talents_lbd stats
-        String source = LearnByDoingFeedback.source();
-        double gain = LearnByDoingFeedback.diminished(player, aptitudeName, source, vanillaXp * rates().scale, doingPoints(level));
-        LearnByDoingFeedback.gained(player, aptitudeName, source, gain);
+        // where this XP came from (the calling handler), for the popups and /talents_lbd stats
+        double gain = vanillaXp * rates().scale;
+        LearnByDoingFeedback.gained(player, aptitudeName, LearnByDoingFeedback.source(), gain);
 
         double xp = capability.getAptitudeXp(aptitude) + gain;
         boolean leveled = false;
