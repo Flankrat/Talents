@@ -58,13 +58,15 @@ public class HandlerLearnByDoingConfig {
     // gathering from kills: hunting and butchering, more with a gathering tool (see HandlerLearnByDoing.onXpDrop)
     @SerialEntry(comment = "Any kill (melee or ranged): share of the dropped XP that goes to gathering. A melee kill with a tool in killGatheringTools uses that tool's share instead.")
     public double killGathering = 0.25;
+    // the weaker the tool is as a weapon, the more it pays: axes are everyday weapons (0.5), knives hit weakly (1.0) and
+    // shears hit weakest of all (1.5), so the slower kill is paid back in gathering
     @SerialEntry(comment = "Melee kill with a gathering tool in the main hand: that tool's share of the dropped XP for gathering (instead of killGathering), as \"item_id=share\" or \"#tag=share\". An exact item id wins, then tags in this order.")
     public List<String> killGatheringTools = Arrays.asList(
-            "#minecraft:axes=1.0",
-            "#forge:tools/axes=1.0",
+            "#minecraft:axes=0.5",
+            "#forge:tools/axes=0.5",
             "#forge:tools/knives=1.0",
             "#simple_difficulty:knives=1.0",
-            "#forge:shears=1.0");
+            "#forge:shears=1.5");
 
     // damage
     @SerialEntry(comment = "Defense XP per point of damage (half a heart) taken from a mob or player that gets through to your health, after armor. 0 = off: defense comes from what armor and shields stop instead.")
