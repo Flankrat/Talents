@@ -79,9 +79,9 @@ public class HandlerLearnByDoingConfig {
     public double placeBuilding = 0.25;
 
     // fishing, breeding, smelting, brewing, levels spent
-    @SerialEntry(comment = "Share of a catch's vanilla XP (1 to 6) that goes to gathering.")
+    @SerialEntry(comment = "Multiplier for fishing's gathering XP: each catch gives fishingJunk, fishingFish or fishingTreasure (below) times this.")
     public double fishingGathering = 1.0;
-    @SerialEntry(comment = "Share of breeding's vanilla XP (1 to 7) that goes to farming.")
+    @SerialEntry(comment = "Farming XP for breeding: a random 1 to 7 (like vanilla's breeding XP) times this. breedHealthFarming is added on top.")
     public double breedingFarming = 1.0;
     @SerialEntry(comment = "Share of a furnace recipe's XP given when you take the output: food -> farming, ingots/gems/nuggets -> mining, anything else -> building.")
     public double smelting = 1.0;
