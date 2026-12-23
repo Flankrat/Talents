@@ -56,7 +56,6 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.brewing.PlayerBrewedPotionEvent;
 import net.minecraftforge.event.entity.living.BabyEntitySpawnEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -91,7 +90,7 @@ import java.util.UUID;
  *       magic damage dealt -> magic</li>
  *   <li>block XP (ores) and stone -> mining, logs -> gathering, grown crops -> farming, placing -> building</li>
  *   <li>fishing -> gathering, breeding -> farming, smelting -> farming/mining/building by what came out</li>
- *   <li>XP spent on enchanting, anvils and Golden Osmosis, brewing, and casting Wizardry spells from a wand
+ *   <li>XP spent on enchanting, anvils and Golden Osmosis, brewing ({@link BrewingXp}), and casting Wizardry spells from a wand
  *       ({@link com.seniors.talents.integration.WizardryLearnByDoing}) -> magic; sprinting and jumping -> agility</li>
  *   <li>crafting and workstations (anvil, smithing table, ... see {@link StationXp}) -> building</li>
  * </ul>
@@ -573,13 +572,6 @@ public final class HandlerLearnByDoing {
         return best;
     }
 
-    /** Taking a potion from a brewing stand -> magic. */
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onBrewed(PlayerBrewedPotionEvent event) {
-        if (enabled() && event.getEntity() instanceof ServerPlayer player)
-            give(player, MAGIC, rates().brewingMagic);
-    }
-
     /**
      * Crafting in a crafting table or the inventory grid -> building, per craft, plus the lock levels the output gains
      * over its ingredients ({@link #lockBonus}). The ingredients are still in the grid when this fires.
@@ -679,15 +671,15 @@ public final class HandlerLearnByDoing {
     }
 
     /**
-     * Takes XP points for a Golden Osmosis repair and counts exactly those points as magic XP (at the enchanting/
-     * anvil rate). Golden Osmosis spends a few points at a time, which only rarely crosses a whole level, so the
+     * Takes XP points for a Golden Osmosis repair and counts exactly those points as magic XP (at its own rate,
+     * goldenOsmosisMagic). Golden Osmosis spends a few points at a time, which only rarely crosses a whole level, so the
      * level-change event alone would miss almost all of it; the spend itself is kept out of that event so it isn't
      * counted twice.
      */
     public static void spendXpPointsAsMagic(Player player, int points) {
         spendXpPoints(player, points);
         if (player instanceof ServerPlayer serverPlayer)
-            give(serverPlayer, MAGIC, points * rates().levelsSpentMagic);
+            give(serverPlayer, MAGIC, points * rates().goldenOsmosisMagic);
     }
 
     /** Total vanilla XP points needed to reach an XP level (Minecraft's own formula). */

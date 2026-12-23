@@ -97,12 +97,15 @@ public class HandlerLearnByDoingConfig {
     public double breedingFarming = 1.0;
     @SerialEntry(comment = "Share of a furnace recipe's XP given when you take the output: food -> farming, ingots/gems/nuggets -> mining, anything else -> building.")
     public double smelting = 1.0;
-    @SerialEntry(comment = "Share of the XP points spent on enchanting, anvils and Golden Osmosis repairs that goes to magic.")
+    @SerialEntry(comment = "Share of the XP points spent on enchanting and anvils that goes to magic.")
     public double levelsSpentMagic = 0.5;
+    // 1.0 is the ceiling that makes sense: a level costs as many points as buying it, so above that repairing would beat buying
+    @SerialEntry(comment = "Magic XP per XP point Golden Osmosis spends on repairs (1 point repairs 3 durability).")
+    public double goldenOsmosisMagic = 1.0;
     @SerialEntry(comment = "Electroblob's Wizardry: magic XP per point of a spell's mana cost when it's cast from a wand (continuous spells: per second of casting).")
     public double wandSpellMagic = 0.25;
-    @SerialEntry(comment = "Magic XP per potion taken out of a brewing stand.")
-    public double brewingMagic = 0.5;
+    @SerialEntry(comment = "Magic XP per bottle taken out of the brewing stand that brewed it. Each brewed bottle pays once; bottles that were only put in and taken out pay nothing.")
+    public double brewingMagic = 2.0;
 
     // crafting and workstations
     @SerialEntry(comment = "Building XP per craft in a crafting table or the inventory grid (shift-click counts each craft).")

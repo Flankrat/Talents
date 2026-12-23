@@ -23,7 +23,10 @@
     "MixTamableAnimal",
     "MixEntityLoad",
     "MixLycanitesTameable",
-    "MixLootTableFill"
+    "MixLootTableFill",
+    "MixBrewingStands",
+    "MixBrewingStandBrew",
+    "MixBetterNetherBrewingStandBrew"
   ],
   "injectors": {
     "defaultRequire": 1
