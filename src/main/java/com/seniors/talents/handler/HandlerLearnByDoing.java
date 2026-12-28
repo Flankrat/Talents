@@ -1,5 +1,7 @@
 package com.seniors.talents.handler;
 
+import net.minecraft.world.inventory.AbstractFurnaceMenu;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import com.kettle.pml.core.DamageControl;
 import com.kettle.pml.util.AdvancedDamageSource;
 import com.seniors.talents.client.core.Aptitudes;
@@ -548,28 +550,47 @@ public final class HandlerLearnByDoing {
                     + event.getParentA().getMaxHealth() * rates().breedHealthFarming);
     }
 
-    /** Taking furnace output: the recipe's XP goes to farming (food), mining (ingots, gems, nuggets) or building. */
+    /**
+     * Taking the output of a furnace, blast furnace or smoker: the XP of the recipes it really used, the same XP the
+     * furnace drops. Called from AbstractFurnaceBlockEntityMixin before the furnace forgets them.
+     */
+    public static void onFurnaceEmptied(ServerPlayer player, Object2IntMap<ResourceLocation> usedRecipes) {
+        if (!enabled()) return;
+        for (Object2IntMap.Entry<ResourceLocation> used : usedRecipes.object2IntEntrySet()) {
+            if (player.server.getRecipeManager().byKey(used.getKey()).orElse(null) instanceof AbstractCookingRecipe recipe)
+                giveSmelting(player, recipe.getResultItem(player.server.registryAccess()), recipe.getExperience() * used.getIntValue());
+        }
+    }
+
+    /** Other mods' furnaces, which don't have the vanilla furnace's list of used recipes: looked up by the output. */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onSmelted(PlayerEvent.ItemSmeltedEvent event) {
         if (!enabled() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.containerMenu instanceof AbstractFurnaceMenu) return;   // paid in onFurnaceEmptied
         ItemStack out = event.getSmelting();
-        double xp = recipeXp(player, out) * out.getCount() * rates().smelting;
+        giveSmelting(player, out, recipeXp(player, out) * out.getCount());
+    }
+
+    /** A furnace recipe's XP goes to farming (food), mining (ingots, gems, nuggets) or building. */
+    private static void giveSmelting(ServerPlayer player, ItemStack out, double recipeXp) {
+        double xp = recipeXp * rates().smelting;
         if (out.isEdible()) give(player, FARMING, xp);
         else if (out.is(FORGE_INGOTS) || out.is(FORGE_GEMS) || out.is(FORGE_NUGGETS)) give(player, MINING, xp);
         else give(player, BUILDING, xp);
     }
 
-    /** XP per item of the furnace, blast furnace or smoker recipe that makes this item (the highest if several). */
+    /** XP per item of the furnace, blast furnace or smoker recipe that makes this item (the lowest if several). */
     private static float recipeXp(ServerPlayer player, ItemStack out) {
         var recipes = player.server.getRecipeManager();
         var access = player.server.registryAccess();
-        float best = 0;
+        float lowest = Float.MAX_VALUE;
         for (RecipeType<? extends AbstractCookingRecipe> type : new RecipeType[]{RecipeType.SMELTING, RecipeType.BLASTING, RecipeType.SMOKING}) {
             for (AbstractCookingRecipe recipe : recipes.getAllRecipesFor(type)) {
-                if (recipe.getResultItem(access).is(out.getItem())) best = Math.max(best, recipe.getExperience());
+                ItemStack result = recipe.getResultItem(access);
+                if (result.is(out.getItem())) lowest = Math.min(lowest, recipe.getExperience() / result.getCount());
             }
         }
-        return best;
+        return lowest == Float.MAX_VALUE ? 0 : lowest;
     }
 
     /**
