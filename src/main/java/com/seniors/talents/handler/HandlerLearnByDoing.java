@@ -476,22 +476,17 @@ public final class HandlerLearnByDoing {
             give(player, GATHERING, rates.logGathering);
         else if (grownCrop)
             give(player, FARMING, rates.cropFarming);
-        if (state.is(FORGE_ORES)) give(player, MINING, oreLockXp(player, event, state));
+        if (state.is(FORGE_ORES)) give(player, MINING, oreLockXp(player, state));
     }
 
     /**
      * Mining XP for an ore's lock level: oreLockMining x lock ^ oreLockPower (squared by default, so a diamond ore at lock
-     * 8 is worth 4x an iron ore at lock 4). Nothing with silk touch, or when the ore drops itself: either way it could
-     * be placed back and mined again for the same XP.
+     * 8 is worth 4x an iron ore at lock 4). Nothing with silk touch. Ores that drop themselves (Ancient Debris) count:
+     * once placed they are remembered as placed ({@link LearnByDoingPlaced}), so mining them again gives nothing.
      */
-    private static double oreLockXp(ServerPlayer player, BlockEvent.BreakEvent event, BlockState state) {
+    private static double oreLockXp(ServerPlayer player, BlockState state) {
         int lock = lockLevel(state.getBlock().asItem());
-        if (lock <= 0 || !(event.getLevel() instanceof ServerLevel level)) return 0;
-        ItemStack tool = player.getMainHandItem();
-        if (EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, tool) > 0) return 0;
-        Item self = state.getBlock().asItem();
-        for (ItemStack drop : Block.getDrops(state, level, event.getPos(), level.getBlockEntity(event.getPos()), player, tool))
-            if (drop.is(self)) return 0;
+        if (lock <= 0 || EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, player.getMainHandItem()) > 0) return 0;
         return Math.pow(lock, rates().oreLockPower) * rates().oreLockMining;
     }
 

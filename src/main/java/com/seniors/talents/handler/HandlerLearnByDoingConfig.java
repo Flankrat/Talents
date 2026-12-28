@@ -128,7 +128,7 @@ public class HandlerLearnByDoingConfig {
     // ------------------------------------------------------------ late game: scaled by Talents item locks
     // "lock level" = the highest aptitude level an item needs in talents.lockItems.json5 (0 if it isn't locked)
 
-    @SerialEntry(comment = "Mining XP for an ore broken without silk touch: this x (the ore's lock level ^ oreLockPower). With 0.15 and 2: iron ore (lock 4) 2.4, diamond ore (lock 8) 9.6. Ores that drop themselves give nothing extra, so they can't be placed and mined again.")
+    @SerialEntry(comment = "Mining XP for an ore broken without silk touch: this x (the ore's lock level ^ oreLockPower). With 0.15 and 2: iron ore (lock 4) 2.4, diamond ore (lock 8) 9.6. Ores a player placed give nothing.")
     public double oreLockMining = 0.15;
     @SerialEntry(comment = "Power the ore's lock level is raised to (1 = straight line, 2 = late ores worth much more than early ones).")
     public double oreLockPower = 2.0;
